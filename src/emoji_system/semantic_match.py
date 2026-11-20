@@ -32,15 +32,20 @@ _backfill_cursor = 0
 _BACKFILL_BATCH_SIZE = 4
 
 
+_EMOJI_TAG_LIMIT = 5
+
+
 class EmojiTags(BaseModel):
-    emotion_tags: List[str] = Field(max_length=5)
-    content_tags: List[str] = Field(min_length=1, max_length=5)
+    emotion_tags: List[str] = Field(max_length=_EMOJI_TAG_LIMIT)
+    content_tags: List[str] = Field(min_length=1, max_length=_EMOJI_TAG_LIMIT)
 
     @field_validator("emotion_tags", "content_tags", mode="before")
     @classmethod
     def normalize_tags(cls, value: object) -> object:
         if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
-            return list(dict.fromkeys(tag.strip() for tag in value if tag.strip()))
+            normalized = list(dict.fromkeys(tag.strip() for tag in value if tag.strip()))
+            # VLM 偶发超发标签：保序截断到上限，避免硬校验拒收后同一条目无限重试。
+            return normalized[:_EMOJI_TAG_LIMIT]
         return value
 
     def embedding_texts(self) -> Dict[str, str]:
