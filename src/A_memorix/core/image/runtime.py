@@ -220,7 +220,8 @@ class ImageMemoryRuntime:
     def _publish_asset_only(self, image_bytes: bytes) -> tuple[Dict[str, Any], InspectedImage]:
         inspected = self.asset_store.inspect(image_bytes)
         if inspected.frame_count > 1:
-            raise ValueError("当前图片记忆只支持静态图片")
+            # 动图抽帧拼合为网格静态图入库，避免多帧输入被整条拒绝。
+            image_bytes, inspected = self.asset_store.compose_static_preview(image_bytes)
         digest, storage_key = self.asset_store.publish(image_bytes, inspected)
         with self.metadata_store.transaction(immediate=True) as database:
             asset = self.metadata_store.upsert_image_asset(

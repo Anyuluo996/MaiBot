@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, List
 
 import hashlib
 import io
@@ -73,6 +73,42 @@ class ImageAssetStore:
             width=width,
             frame_count=frame_count,
         )
+
+    def compose_static_preview(self, image_bytes: bytes, *, max_frames: int = 4) -> tuple[bytes, InspectedImage]:
+        """把多帧动图抽帧拼合为单张网格静态图，供只支持静态图的记忆链路入库。
+
+        抽帧与拼合均为确定性操作，同一输入产出完全相同的字节，保证内容寻址键稳定、
+        同一动图在多条消息中命中同一资产完成去重。
+        """
+        from PIL import Image as PILImage
+
+        inspected = self.inspect(image_bytes)
+        if inspected.frame_count <= 1:
+            raise ValueError("动图拼合预览仅用于多帧输入")
+        frame_count = inspected.frame_count
+        picked = min(max(1, int(max_frames)), frame_count)
+        indices = [round(index * (frame_count - 1) / (picked - 1)) if picked > 1 else 0 for index in range(picked)]
+        frames: List[PILImage.Image] = []
+        with PILImage.open(io.BytesIO(bytes(image_bytes))) as image:
+            for index in sorted(set(indices)):
+                image.seek(int(index))
+                frames.append(image.convert("RGBA"))
+        columns = max(1, min(len(frames), 2))
+        rows = (len(frames) + columns - 1) // columns
+        width, height = frames[0].size
+        # 网格总像素超过限制时按面积比例整体缩小。
+        if width * height * len(frames) > self.max_pixels:
+            scale = (self.max_pixels / (width * height * len(frames))) ** 0.5
+            width = max(1, int(width * scale))
+            height = max(1, int(height * scale))
+        grid = PILImage.new("RGBA", (width * columns, height * rows), (255, 255, 255, 255))
+        for position, frame in enumerate(frames):
+            frame = frame.resize((width, height))
+            grid.paste(frame, ((position % columns) * width, (position // columns) * height))
+        buffer = io.BytesIO()
+        grid.convert("RGB").save(buffer, format="JPEG", quality=85)
+        preview = buffer.getvalue()
+        return preview, self.inspect(preview)
 
     def _resolve(self, storage_key: str) -> Path:
         key = str(storage_key or "").strip().replace("\\", "/")
