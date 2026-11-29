@@ -1,15 +1,17 @@
 """按表达意图匹配已注册表情。"""
 
 from contextlib import closing
+from datetime import datetime
 from hashlib import sha256
-from math import isfinite
+from math import exp, isfinite
 from typing import Dict, List, Optional, Tuple
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 import asyncio
 import json
 import numpy as np
+import random
 import sqlite3
 
 from src.common.data_models.embedding_service_data_models import EmbeddingResult
@@ -21,7 +23,7 @@ from src.common.runtime_loop import get_main_loop
 from src.config.config import config_manager
 from src.services.embedding_service import EmbeddingServiceClient, resolve_embedding_model_fingerprint
 
-from .emoji_manager import _is_vlm_task_configured, emoji_manager
+from .emoji_manager import RECENT_EMOJI_WINDOW, _is_vlm_task_configured, emoji_manager
 
 logger = get_logger("emoji_semantic_index")
 _index_path = get_instance_root() / "data" / "emoji_semantic_index.sqlite3"
@@ -30,29 +32,73 @@ _tag_lock = asyncio.Lock()
 _pending: Dict[str, asyncio.Task[None]] = {}
 _backfill_cursor = 0
 _BACKFILL_BATCH_SIZE = 4
-
-
+_COOLDOWN_SECONDS = 600.0
+_RECENT_USE_WEIGHT = 0.2
+_MATCH_SCORE_WINDOW = 0.1
+_MATCH_TEMPERATURE = 0.05
+_MATCH_CANDIDATE_LIMIT = 10
 _EMOJI_TAG_LIMIT = 5
 
 
+def _select_match(
+    scores: Dict[str, float], emojis: Dict[str, MaiEmoji], now: datetime, recent_hashes: List[str],
+) -> Tuple[str, float]:
+    """在相近的高分候选中抽样，时间与最近发送次数的冷却取更严格的一项；返回 (表情哈希, 相似度)。"""
+    ranked = sorted(scores, key=scores.__getitem__, reverse=True)[:_MATCH_CANDIDATE_LIMIT]
+    best_score = scores[ranked[0]]
+    candidates = [key for key in ranked if best_score - scores[key] <= _MATCH_SCORE_WINDOW]
+    weights: List[float] = []
+    # 从旧到新覆盖，同一表情以最后一次发送为准。
+    sends_since_use = {key: len(recent_hashes) - index - 1 for index, key in enumerate(recent_hashes)}
+    for key in candidates:
+        last_used = emojis[key].last_used_time
+        recovery = 1.0 if last_used is None else min(
+            1.0, max(0.0, (now - last_used).total_seconds()) / _COOLDOWN_SECONDS,
+        )
+        count_recovery = min(1.0, sends_since_use.get(key, RECENT_EMOJI_WINDOW) / RECENT_EMOJI_WINDOW)
+        cooldown_weight = _RECENT_USE_WEIGHT + (1.0 - _RECENT_USE_WEIGHT) * min(recovery, count_recovery)
+        weights.append(exp((scores[key] - best_score) / _MATCH_TEMPERATURE) * cooldown_weight)
+    selected = random.choices(candidates, weights=weights, k=1)[0]
+    return selected, scores[selected]
+
+
 class EmojiTags(BaseModel):
-    emotion_tags: List[str] = Field(max_length=_EMOJI_TAG_LIMIT)
-    content_tags: List[str] = Field(min_length=1, max_length=_EMOJI_TAG_LIMIT)
+    emotion_tags: List[str]
+    content_tags: List[str]
 
     @field_validator("emotion_tags", "content_tags", mode="before")
     @classmethod
     def normalize_tags(cls, value: object) -> object:
         if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
-            normalized = list(dict.fromkeys(tag.strip() for tag in value if tag.strip()))
-            # VLM 偶发超发标签：保序截断到上限，避免硬校验拒收后同一条目无限重试。
-            return normalized[:_EMOJI_TAG_LIMIT]
+            return list(dict.fromkeys(tag.strip() for tag in value if tag.strip()))
         return value
 
     def embedding_texts(self) -> Dict[str, str]:
-        texts = {"content": "、".join(self.content_tags)}
+        texts = {"content": "、".join(self.content_tags)} if self.content_tags else {}
         if self.emotion_tags:
             texts["emotion"] = "、".join(self.emotion_tags)
         return texts
+
+
+class RecognizedEmojiTags(EmojiTags):
+    emotion_tags: List[str] = Field(max_length=_EMOJI_TAG_LIMIT)
+    content_tags: List[str] = Field(max_length=_EMOJI_TAG_LIMIT)
+
+    @field_validator("emotion_tags", "content_tags", mode="before")
+    @classmethod
+    def normalize_tags(cls, value: object) -> object:
+        tags = super().normalize_tags(value)
+        if isinstance(tags, list):
+            filtered = [tag for tag in tags if not isinstance(tag, str) or len(tag) <= 20]
+            # VLM 偶发超发标签：保序截断到上限，避免硬校验拒收后同一条目无限重试。
+            return filtered[:_EMOJI_TAG_LIMIT]
+        return tags
+
+    @model_validator(mode="after")
+    def require_tags(self) -> "RecognizedEmojiTags":
+        if not (self.emotion_tags or self.content_tags):
+            raise ValueError("识别结果至少需要一个有效标签")
+        return self
 
 
 def _config_key() -> Optional[str]:
@@ -147,9 +193,26 @@ def get_emoji_tags(emoji_hash: str) -> Optional[EmojiTags]:
     return _read_tags(emoji_hash).get(emoji_hash)
 
 
-def _save_tags(emoji_hash: str, tags: EmojiTags) -> None:
+def find_emoji_hashes_by_tag(keyword: str) -> List[str]:
+    """按已入库的情绪或内容标签子串查找表情。"""
+    if not _index_path.exists():
+        return []
+    with closing(_open_index()) as connection:
+        rows = connection.execute(
+            """SELECT image_hash FROM emoji_tags
+               WHERE EXISTS (
+                   SELECT 1 FROM json_tree(emoji_tags.tags) AS tag
+                   WHERE tag.type = 'text' AND instr(lower(tag.value), lower(?)) > 0
+               )""",
+            (keyword,),
+        )
+        return [image_hash for (image_hash,) in rows]
+
+
+def save_emoji_tags(emoji_hash: str, tags: EmojiTags, *, overwrite: bool = True) -> None:
     with closing(_open_index()) as connection, connection:
-        connection.execute("INSERT OR REPLACE INTO emoji_tags VALUES (?, ?)", (emoji_hash, tags.model_dump_json()))
+        action = "REPLACE" if overwrite else "IGNORE"
+        connection.execute(f"INSERT OR {action} INTO emoji_tags VALUES (?, ?)", (emoji_hash, tags.model_dump_json()))
 
 
 async def _index_emoji(emoji: MaiEmoji, config_key: Optional[str]) -> None:
@@ -159,8 +222,8 @@ async def _index_emoji(emoji: MaiEmoji, config_key: Optional[str]) -> None:
             tags = await asyncio.to_thread(get_emoji_tags, emoji.file_hash)
             if tags is None:
                 raw = await emoji_manager.analyze_emoji_image(emoji, "emoji_grouped_tags")
-                tags = validate_llm_json(raw, EmojiTags)
-                await asyncio.to_thread(_save_tags, emoji.file_hash, tags)
+                tags = validate_llm_json(raw, RecognizedEmojiTags)
+                await asyncio.to_thread(save_emoji_tags, emoji.file_hash, tags, overwrite=False)
     if config_key and tags is not None:
         for axis, label in tags.embedding_texts().items():
             await _index_description(label, config_key, axis)
@@ -174,18 +237,27 @@ def _axis_key(config_key: str, axis: str) -> str:
 async def _index_description(label: str, config_key: str, axis: str) -> None:
     # 注册和定时补算可能同时命中同一个描述。串行去重也避免集中占用 Embedding 服务。
     async with _index_lock:
-        try:
-            axis_key = _axis_key(config_key, axis)
-            if _config_key() != config_key or label in await asyncio.to_thread(_read_index, axis_key):
-                return
-            client = EmbeddingServiceClient(request_type="emoji.index")
-            result = await client.embed_text(label)
-            if not result.embedding or not all(map(isfinite, result.embedding)) or not any(result.embedding):
-                raise ValueError("表情描述的嵌入向量无效。")
-            if _config_key() == config_key:
-                await asyncio.to_thread(_save_vector, axis_key, label, _model_key(result), result.embedding)
-        except Exception:
-            logger.warning("表情包描述索引计算失败，下次维护时重试", exc_info=True)
+        axis_key = _axis_key(config_key, axis)
+        if _config_key() != config_key:
+            raise ValueError("计算期间 Embedding 模型配置已更改，请重试")
+        if label in await asyncio.to_thread(_read_index, axis_key):
+            return
+        client = EmbeddingServiceClient(request_type="emoji.index")
+        result = await client.embed_text(label)
+        if not result.embedding or not all(map(isfinite, result.embedding)) or not any(result.embedding):
+            raise ValueError("表情描述的嵌入向量无效。")
+        if _config_key() != config_key:
+            raise ValueError("计算期间 Embedding 模型配置已更改，请重试")
+        await asyncio.to_thread(_save_vector, axis_key, label, _model_key(result), result.embedding)
+
+
+async def index_upload_tags(tags: EmojiTags) -> None:
+    """在注册前为用户确认的标签完成索引，复用已有向量。"""
+    config_key = _config_key()
+    if not config_key:
+        raise ValueError("请先配置用于表情标签的 Embedding 模型")
+    for axis, label in tags.embedding_texts().items():
+        await _index_description(label, config_key, axis)
 
 
 def schedule_emoji_index(emoji_hash: str) -> None:
@@ -255,9 +327,10 @@ async def match_emoji_description(emotion: str, session_id: str, *, content: str
     if config_key is None:
         raise ValueError("未配置表情语义匹配所需的 Embedding 模型。")
     tags_by_hash = await asyncio.to_thread(_read_tags)
+    emojis = {emoji.file_hash: emoji for emoji in emoji_manager.emojis}
     candidates = {
         emoji.file_hash: tags_by_hash[emoji.file_hash].embedding_texts()
-        for emoji in emoji_manager.emojis if emoji.file_hash in tags_by_hash
+        for emoji in emojis.values() if emoji.file_hash in tags_by_hash
     }
     for axis in queries:
         indexed = await asyncio.to_thread(_read_index, _axis_key(config_key, axis))
@@ -280,5 +353,5 @@ async def match_emoji_description(emotion: str, session_id: str, *, content: str
         totals = {key: totals[key] + score for key, score in scores.items()}
     if not totals:
         raise ValueError("当前 Embedding 模型空间中没有已索引的可用表情包。")
-    best_key = max(totals, key=lambda key: totals[key] / len(queries))
-    return best_key, totals[best_key] / len(queries)
+    scores = {key: total / len(queries) for key, total in totals.items()}
+    return _select_match(scores, emojis, datetime.now(), list(emoji_manager.recent_emoji_hashes.copy()))

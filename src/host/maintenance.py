@@ -57,7 +57,7 @@ class HostMaintenance:
 
         check = await asyncio.to_thread(self_update.check_for_update, self.update_root)
         return {**asdict(check), "can_apply": check.can_apply,
-                "blocker_messages": [self_update.BLOCKER_MESSAGES.get(code, code) for code in check.blockers]}
+                "blocker_messages": [check.local.get_blocker_message(code) for code in check.blockers]}
 
     async def manage_bot(self, bot_id: str, action: str, name: str = "") -> Dict[str, Any]:
         if self.busy:
@@ -80,7 +80,7 @@ class HostMaintenance:
         finally:
             bot = await asyncio.to_thread(self.supervisor.workspace.registry.get_bot, bot_id)
             journal = bot.directory / "temp" / "data-import" / "transaction.json"
-            if bot.desired_state == "running" and not await asyncio.to_thread(journal.exists) and not self.supervisor._start_blocker():
+            if self.supervisor.should_resume(bot) and not await asyncio.to_thread(journal.exists) and not self.supervisor._start_blocker():
                 await self.supervisor.start(bot_id)
 
     async def prepare_update(self, target: str) -> Dict[str, Any]:

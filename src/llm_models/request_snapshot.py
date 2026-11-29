@@ -16,6 +16,7 @@ from src.common.paths import get_instance_root
 from src.common.logger import get_logger
 from src.common.operation_timing import log_operation, timed_operation
 from src.config.model_configs import APIProvider, ModelInfo
+from .request_privacy import request_snapshots_suppressed
 from src.llm_models.model_client.base_client import (
     APIResponse,
     AudioTranscriptionRequest,
@@ -325,6 +326,9 @@ def serialize_model_info_snapshot(model_info: ModelInfo) -> dict[str, Any]:
         "extra_params": _json_friendly(dict(model_info.extra_params)),
         "force_stream_mode": model_info.force_stream_mode,
         "max_tokens": model_info.max_tokens,
+        "max_images": model_info.max_images,
+        "image_max_side": model_info.image_max_side,
+        "image_min_side": model_info.image_min_side,
         "model_identifier": model_info.model_identifier,
         "model_type": model_info.model_type,
         "name": model_info.name,
@@ -344,6 +348,9 @@ def deserialize_model_info_snapshot(raw_model_info: Any) -> ModelInfo:
         extra_params=dict(raw_model_info.get("extra_params") or {}),
         force_stream_mode=bool(raw_model_info.get("force_stream_mode", False)),
         max_tokens=raw_model_info.get("max_tokens"),
+        max_images=raw_model_info.get("max_images", 0),
+        image_max_side=raw_model_info.get("image_max_side", 8000),
+        image_min_side=raw_model_info.get("image_min_side", 1),
         model_identifier=str(raw_model_info.get("model_identifier") or ""),
         model_type=raw_model_info["model_type"],
         name=str(raw_model_info.get("name") or ""),
@@ -836,6 +843,8 @@ def save_failed_request_snapshot(
     trace_context: RequestTraceContext | None = None,
 ) -> Path | None:
     """首次失败保存固定快照，后续失败只追加事件。"""
+    if request_snapshots_suppressed():
+        return None
     from src.maisaka.display.prompt_preview_logger import PromptPreviewLogger
 
     try:

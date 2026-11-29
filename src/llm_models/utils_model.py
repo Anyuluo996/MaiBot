@@ -68,6 +68,8 @@ from src.llm_models.payload_content.tool_option import (
 from src.llm_models.utils import compress_messages, llm_usage_recorder
 from src.services.model_task_usage_service import track_model_task_usage
 
+from .text_tool_call import normalize_text_tool_response
+
 install(extra_lines=3)
 
 logger = get_logger("llm_models")
@@ -339,6 +341,7 @@ class LLMOrchestrator:
         max_tokens: Optional[int] = None,
         interrupt_flag: asyncio.Event | None = None,
         session_id: str = "",
+        model_name: Optional[str] = None,
     ) -> LLMResponseResult:
         """为图像生成响应。
 
@@ -367,6 +370,7 @@ class LLMOrchestrator:
         execution_result = await self._execute_request(
             request_type=RequestType.RESPONSE,
             context_factory=context_factory,
+            model_name=model_name,
             temperature=temperature,
             max_tokens=max_tokens,
             interrupt_flag=interrupt_flag,
@@ -1092,6 +1096,7 @@ class LLMOrchestrator:
                 ):
                     if isinstance(active_request, ResponseRequest):
                         response = await client.get_response(active_request)
+                        await asyncio.to_thread(normalize_text_tool_response, response, active_request)
                     elif isinstance(active_request, EmbeddingRequest):
                         response = await client.get_embedding(active_request)
                     elif isinstance(active_request, ImageEmbeddingRequest):
@@ -1407,7 +1412,13 @@ class LLMOrchestrator:
                         context_items = context_result
                 if request_type == RequestType.RESPONSE and context_items:
                     # 图片解码、缩放及切图在线程池执行，避免阻塞 Bot 或 WebUI 事件循环。
-                    context_items = await asyncio.to_thread(normalize_context_images, context_items)
+                    context_items = await asyncio.to_thread(
+                        normalize_context_images,
+                        context_items,
+                        max_images=model_info.max_images,
+                        max_side=model_info.image_max_side,
+                        min_side=model_info.image_min_side,
+                    )
                 request = self._build_client_request(
                     request_type=request_type,
                     model_info=model_info,

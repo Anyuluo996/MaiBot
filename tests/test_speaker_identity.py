@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from types import SimpleNamespace
 from typing import List, Optional, Sequence
 import asyncio
 
@@ -11,7 +10,7 @@ import pytest
 
 from src.chat.message_receive.chat_manager import BotChatSession
 from src.chat.message_receive.message import SessionMessage
-from src.chat.replyer import retro_prompt
+from src.chat.replyer import reply_prompt
 from src.chat.replyer.maisaka_generator_base import BaseMaisakaReplyGenerator
 from src.common.data_models.mai_message_data_model import GroupInfo, MessageInfo, UserInfo
 from src.common.data_models.message_component_data_model import (
@@ -22,13 +21,11 @@ from src.common.data_models.message_component_data_model import (
     TextComponent,
 )
 from src.config.config import global_config
-from src.llm_models.payload_content.context_item import RoleType, get_item_text
 from src.maisaka.builtin_tool import reply
 from src.maisaka.context import planner_messages
 from src.maisaka.context.messages import SessionBackedMessage
 from src.maisaka.reasoning_engine import MaisakaReasoningEngine
 from src.maisaka.scenes import prompting as scene_prompting
-from src.maisaka.turn_trigger.gates import DynamicReplyTurnGate
 from src.services import send_service
 
 BOT_ID = "10000"
@@ -46,7 +43,7 @@ def bot_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
     """只把 BOT_ID 视为本实例的 Bot 账号。"""
 
     monkeypatch.setattr(planner_messages, "is_bot_self", _is_bot_account)
-    monkeypatch.setattr(retro_prompt, "is_bot_self", _is_bot_account)
+    monkeypatch.setattr(reply_prompt, "is_bot_self", _is_bot_account)
 
 
 def make_message(
@@ -132,57 +129,57 @@ def test_planner_prefix_does_not_mark_user_named_like_bot() -> None:
     assert 'is_self_message="true"' not in prefix
 
 
-def test_retro_line_labels_bot_message_by_account() -> None:
+def test_reply_line_labels_bot_message_by_account() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message(BOT_ID, BOT_NAME), source_kind="plugin_send")
 
-    line = generator._render_retro_history_line(message, {})
+    line = generator._render_reply_history_line(message, {})
 
     assert line.endswith(f"{BOT_NAME}(你)说：吃了")
 
 
-def test_retro_line_keeps_user_named_like_bot_as_other() -> None:
+def test_reply_line_keeps_user_named_like_bot_as_other() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u9", BOT_NAME))
 
-    line = generator._render_retro_history_line(message, {})
+    line = generator._render_reply_history_line(message, {})
 
     assert f"{BOT_NAME}(你)" not in line
     assert line.endswith(f"{BOT_NAME}（群友）说：吃了")
 
 
 @pytest.mark.parametrize("is_group, label", [(True, "（群友）"), (False, "（对方）")])
-def test_retro_line_bounds_name_ending_with_ni(is_group: bool, label: str) -> None:
+def test_reply_line_bounds_name_ending_with_ni(is_group: bool, label: str) -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u2", "林夕你", is_group=is_group))
 
-    line = generator._render_retro_history_line(message, {})
+    line = generator._render_reply_history_line(message, {})
 
     assert line.endswith(f"林夕你{label}说：吃了")
 
 
-def test_retro_line_keeps_ordinary_name_unchanged() -> None:
+def test_reply_line_keeps_ordinary_name_unchanged() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u3", "祀意", cardname="肆月的谎言"))
 
-    line = generator._render_retro_history_line(message, {})
+    line = generator._render_reply_history_line(message, {})
 
     assert line.endswith("肆月的谎言说：吃了")
 
 
-def test_retro_reference_labels_bot_target_in_history_as_self() -> None:
+def test_reply_reference_labels_bot_target_in_history_as_self() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     target = history_message(make_message(BOT_ID, BOT_NAME, message_id="q1"), source_kind="guided_reply")
     quoting = history_message(make_message("u1", "路人", message_id="m2", components=[
         ReplyComponent(target_message_id="q1"), TextComponent("呢"),
     ]))
 
-    line = generator._render_retro_history_line(quoting, {"q1": target})
+    line = generator._render_reply_history_line(quoting, {"q1": target})
 
     assert f"路人[回复了{BOT_NAME}(你)的消息: 吃了] 说：呢" in line
 
 
-def test_retro_reference_labels_bot_target_outside_history_as_self() -> None:
+def test_reply_reference_labels_bot_target_outside_history_as_self() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     quoting = history_message(make_message("u1", "路人", message_id="m2", components=[
         ReplyComponent(
@@ -192,50 +189,50 @@ def test_retro_reference_labels_bot_target_outside_history_as_self() -> None:
         TextComponent("呢"),
     ]))
 
-    line = generator._render_retro_history_line(quoting, {})
+    line = generator._render_reply_history_line(quoting, {})
 
     assert f"路人[回复了{BOT_NAME}(你)的消息: 吃了] 说：呢" in line
 
 
-def test_retro_reference_keeps_user_target_name() -> None:
+def test_reply_reference_keeps_user_target_name() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     target = history_message(make_message("u3", "祀意", message_id="q2", components=[TextComponent("这图好玩吗")]))
     quoting = history_message(make_message("u4", "林夕你", message_id="m3", components=[
         ReplyComponent(target_message_id="q2"), TextComponent("自己探还不错"),
     ]))
 
-    line = generator._render_retro_history_line(quoting, {"q2": target})
+    line = generator._render_reply_history_line(quoting, {"q2": target})
 
     assert "林夕你（群友）[回复了祀意的消息: 这图好玩吗] 说：自己探还不错" in line
 
 
-def test_retro_target_block_treats_bot_message_as_self_followup() -> None:
+def test_reply_target_block_treats_bot_message_as_self_followup() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
 
-    block = generator._build_retro_reply_target_block(make_message(BOT_ID, BOT_NAME, message_id="q1"), [])
+    block = generator._build_reply_target_block(make_message(BOT_ID, BOT_NAME, message_id="q1"), [])
 
     assert block.startswith("你现在想补充说明你刚刚自己的发言内容：")
 
 
-def test_retro_target_block_bounds_name_ending_with_ni() -> None:
+def test_reply_target_block_bounds_name_ending_with_ni() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     target = make_message("u2", "林夕你", message_id="q1")
 
-    block = generator._build_retro_reply_target_block(target, [])
+    block = generator._build_reply_target_block(target, [])
 
     assert block.startswith("现在林夕你（群友）说的：吃了")
 
 
-def test_retro_line_neutralizes_nickname_embedding_self_marker() -> None:
+def test_reply_line_neutralizes_nickname_embedding_self_marker() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u5", f"{BOT_NAME}(你)"))
 
-    line = generator._render_retro_history_line(message, {})
+    line = generator._render_reply_history_line(message, {})
 
     assert line.endswith(f"{BOT_NAME}（你）说：吃了")
 
 
-def test_retro_sender_name_skips_bot_message() -> None:
+def test_reply_sender_name_skips_bot_message() -> None:
     generator = object.__new__(BaseMaisakaReplyGenerator)
     history: List[SessionBackedMessage] = []
     for message_id, user_id, nickname, source_kind in (
@@ -246,7 +243,7 @@ def test_retro_sender_name_skips_bot_message() -> None:
         entry.visible_text = f"[{nickname}]吃了"
         history.append(entry)
 
-    assert generator._build_retro_sender_name(history, None) == "林夕你"
+    assert generator._build_reply_sender_name(history, None) == "林夕你"
 
 
 @pytest.mark.parametrize(
@@ -264,17 +261,8 @@ def test_self_speaker_label_follows_prompt_locale(
 ) -> None:
     monkeypatch.setattr(scene_prompting, "get_locale", lambda: locale)
 
-    assert retro_prompt.self_speaker_label(BOT_NAME) == f"{BOT_NAME}{suffix}"
+    assert reply_prompt.self_speaker_label(BOT_NAME) == f"{BOT_NAME}{suffix}"
 
-
-def test_standard_replyer_renders_plugin_send_bot_message_as_assistant_turn() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
-    sent = history_message(make_message(BOT_ID, BOT_NAME), "plugin_send")
-    sent.visible_text = f"[{BOT_NAME}]吃了"
-
-    items = generator._build_history_messages([sent], enable_visual_message=False)
-
-    assert [(item.role, get_item_text(item)) for item in items] == [(RoleType.Assistant, "吃了")]
 
 
 def test_bot_visible_text_omits_quote_hint_regardless_of_source_kind() -> None:
@@ -297,31 +285,6 @@ def test_notice_with_bot_account_id_is_not_bot_message() -> None:
     assert 'is_self_message="true"' not in planner_messages.build_planner_user_prefix_from_session_message(notice)
 
 
-def test_recent_history_counts_bot_account_notice_as_external() -> None:
-    gate = object.__new__(DynamicReplyTurnGate)
-    notice = make_message(BOT_ID, "三花~", components=[TextComponent(REACTION_NOTICE)])
-    notice.is_notify = True
-    notice.received_at = NOW
-    gate._runtime = SimpleNamespace(_chat_history=[history_message(notice)])
-
-    recent_self_count, recent_total_count, _ = gate._summarize_recent_history(NOW.timestamp() + 10)
-
-    assert (recent_self_count, recent_total_count) == (0, 1)
-
-
-def test_recent_history_counts_plugin_send_as_bot_message() -> None:
-    gate = object.__new__(DynamicReplyTurnGate)
-    incoming = make_message("u1", "路人", message_id="a", components=[TextComponent("在吗")])
-    incoming.received_at = NOW
-    gate._runtime = SimpleNamespace(_chat_history=[
-        history_message(incoming),
-        history_message(make_message(BOT_ID, BOT_NAME, message_id="b", components=[TextComponent("在")]), "plugin_send"),
-    ])
-
-    recent_self_count, recent_total_count, _ = gate._summarize_recent_history(NOW.timestamp() + 10)
-
-    assert recent_self_count == 1
-    assert recent_total_count == 2
 
 
 def test_find_recent_reply_to_target_accepts_plugin_send() -> None:

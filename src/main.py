@@ -101,6 +101,13 @@ class MainSystem:
 
         start_memory_diagnostics()
 
+        from src.services.sharing_group_service import initialize as initialize_sharing_groups
+
+        await asyncio.to_thread(initialize_sharing_groups)
+        from src.services.chat_migration_service import initialize_migrations
+
+        await initialize_migrations()
+
         try:
             # 启动现场采样默认开启，完成初始化后关闭；常驻看门狗仍由原配置控制。
             with monitor_startup_loop():
@@ -205,8 +212,10 @@ class MainSystem:
 
         from src.agent.service import agent_service
         from src.desktop_pet.service import desktop_pet_service
+        from src.services.schedules.service import schedule_service
 
         await agent_service.start()
+        await schedule_service.start()
 
         await desktop_pet_service.start()
 
@@ -252,6 +261,7 @@ class MainSystem:
                 should_schedule_image_path_maintenance_background,
             )
             from src.files.service import periodic_file_cleanup
+            from src.learners.jargon_miner import periodically_replay_deferred_learning
 
             # 在独立线程中巡检推理图片，空闲时也能清理旧版本遗留的孤立缓存。
             PromptPreviewLogger.start()
@@ -261,6 +271,7 @@ class MainSystem:
                 periodic_emoji_cache_cleanup(),
                 periodic_image_cache_cleanup(),
                 periodic_file_cleanup(),
+                periodically_replay_deferred_learning(),
             ]
             if global_config.debug.enable_console_input:
                 # Worker 不读取 stdin，宿主通过专用 IPC 接口投递本地操作员消息。
@@ -288,12 +299,14 @@ async def main() -> None:
         from src.common.shutdown import request_shutdown
         from src.agent.service import agent_service
         from src.desktop_pet.service import desktop_pet_service
+        from src.services.schedules.service import schedule_service
 
         request_shutdown("main_finally")
         from src.common.http_service.console import close_console
 
         await close_console()
         await stop_ws_broadcasts()
+        await schedule_service.stop()
         await desktop_pet_service.stop()
         if system.app is not None:
             await system.app.stop()

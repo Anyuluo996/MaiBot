@@ -17,10 +17,12 @@ import { useTranslation } from 'react-i18next'
 import { MOBILE_GLASS_CLASS } from '@/components/layout/mobile-glass'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useResolvedAvatarUrl } from '@/lib/avatar-url'
+import { useMotion } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import type { SessionInfo, StageStatusInfo } from '@/routes/monitor/use-maisaka-monitor'
 import { StageStatusLabel } from '@/routes/monitor/StageStatusLabel'
 
+import { Button } from '@/components/ui/button'
 import { ConversationAvatar } from '@/components/ui/conversation'
 
 import { useChatTabAvatarUrl } from './local-bot-avatar'
@@ -50,6 +52,7 @@ export function MobileFloatingHeader({ children }: MobileFloatingHeaderProps) {
   const headerRef = useRef<HTMLElement>(null)
   const [hidden, setHidden] = useState(false)
   const [height, setHeight] = useState(0)
+  const { enabled, transitions } = useMotion()
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -126,7 +129,7 @@ export function MobileFloatingHeader({ children }: MobileFloatingHeaderProps) {
       data-hidden={hidden ? 'true' : 'false'}
       initial={false}
       animate={{ y: hidden ? -height : 0, opacity: hidden ? 0 : 1 }}
-      transition={{ type: 'spring', stiffness: 420, damping: 38, mass: 0.8 }}
+      transition={enabled ? transitions.snappy : { duration: 0 }}
       className="pointer-events-none absolute inset-x-0 top-0 z-30 [&>*]:pointer-events-auto"
     >
       {children}
@@ -386,6 +389,7 @@ export function MobileChatList({
       getChatTabDisplayName(tab, t('chat.botNameFallback')).toLowerCase().includes(normalizedQuery)
   )
   const visibleObserved = Array.from(observedSessions.values())
+    .filter((session) => session.platform !== 'internal')
     .sort((a, b) => b.lastActivity - a.lastActivity)
     .filter(
       (session) => !normalizedQuery || session.sessionName.toLowerCase().includes(normalizedQuery)
@@ -526,6 +530,7 @@ interface MobileChatRoomBarProps {
   avatar: ReactNode
   onBack: () => void
   /** 观察聊天流显示设置入口，本地会话显示「我的头像」入口 */
+  onObserve?: () => void
   onOpenSettings?: () => void
   userAvatar?: {
     userId: string
@@ -544,6 +549,7 @@ export function MobileChatRoomBar({
   avatar,
   onBack,
   onOpenSettings,
+  onObserve,
   userAvatar,
 }: MobileChatRoomBarProps) {
   const { t } = useTranslation()
@@ -596,6 +602,7 @@ export function MobileChatRoomBar({
         </span>
       </div>
       <span className="flex-1" />
+      {onObserve && <Button variant="outline" size="sm" onClick={onObserve}>观察</Button>}
       {onOpenSettings && (
         <button
           type="button"

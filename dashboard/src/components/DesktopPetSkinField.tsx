@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { FieldHookComponentProps } from '@/lib/field-hooks'
 import { backendApi } from '@/lib/http'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 interface Frame { file: string; rect: [number, number, number, number]; duration_ms: number }
 interface Skin {
@@ -44,7 +46,8 @@ function BuiltinPetPreview() {
   )
 }
 
-export function DesktopPetSkinField({ value, onChange }: FieldHookComponentProps) {
+export function DesktopPetSkinField({ value, onChange, autoSave = false }: FieldHookComponentProps & { autoSave?: boolean }) {
+  const { t } = useTranslation()
   const [skins, setSkins] = useState<Skin[]>([])
   const [preview, setPreview] = useState<Skin | null>(null)
   const [animation, setAnimation] = useState('')
@@ -115,11 +118,24 @@ export function DesktopPetSkinField({ value, onChange }: FieldHookComponentProps
       </div>
       <div className="min-w-0 flex-1 space-y-1.5">
         <label className="block text-[15px] leading-6" htmlFor="desktop-pet-skin">当前皮肤</label>
-        <select id="desktop-pet-skin" className="w-full rounded-md border bg-background p-2" value={selected} onChange={e => onChange?.(e.target.value)}>
-          {!skins.some(s => s.id === selected) && <option value={selected}>{selected}</option>}
-          {skins.map(s => <option key={s.id} value={s.id}>{s.name} · {s.version}</option>)}
-        </select>
-        <p className="text-xs text-muted-foreground">选择后保存配置生效，预览不打断桌宠。</p>
+        <Select value={selected || undefined} onValueChange={(next) => onChange?.(next)}>
+          <SelectTrigger id="desktop-pet-skin">
+            <SelectValue placeholder="选择皮肤" />
+          </SelectTrigger>
+          <SelectContent>
+            {selected && !skins.some((skin) => skin.id === selected) && (
+              <SelectItem value={selected}>{selected}</SelectItem>
+            )}
+            {skins.map((skin) => (
+              <SelectItem key={skin.id} value={skin.id}>
+                {skin.name} · {skin.version}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          {autoSave ? t('observation.pet.skinAutoSaveHint') : '选择后保存配置生效，预览不打断桌宠。'}
+        </p>
       </div>
     </div>
     {!isBuiltin && preview && <div className="flex flex-wrap gap-2">{Object.keys(preview.animations).map(name => <Button key={name} type="button" variant={name === animation ? 'default' : 'outline'} size="sm" onClick={() => setAnimation(name)}>{name}</Button>)}</div>}

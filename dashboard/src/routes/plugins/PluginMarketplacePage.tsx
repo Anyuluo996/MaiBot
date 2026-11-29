@@ -1,7 +1,7 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { useReducedMotion } from 'motion/react'
+import { useMotion } from '@/lib/motion'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -85,17 +85,6 @@ type PluginVoteOverlay = PluginVoteState & Partial<Pick<PluginStatsData, 'likes'
 function isMarketHostInCompatibilityMode(plugin: PluginInfo, version: MaimaiVersion | null): boolean {
   const host = plugin.manifest.host_application
   return !!version && !!host && isPluginCompatibilityMode(host.min_version, host.max_version, version)
-}
-
-function needsCompatibilityModeReleaseDetail(plugin: PluginInfo, version: MaimaiVersion | null): boolean {
-  // 官方摘要按声明的 Host 上限筛选发行版，兼容窗口内的版本需在详情中确认。
-  const releases = plugin.releases
-  return plugin.market_data_source === 'official'
-    && releases?.mode === 'releases'
-    && !releases.sync_error
-    && releases.versions.length === 0
-    && plugin.manifest.manifest_version === 2
-    && isMarketHostInCompatibilityMode(plugin, version)
 }
 
 const buildPluginStatsMap = (
@@ -205,8 +194,8 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
     setStatsStatus('loading')
     setStatsError('')
     try {
-      // 官方清单的统计与版本来自同一快照；镜像清单独立读取一次官方统计摘要。
-      const nextStats = marketPlugins.length === 0 || (!forceRefresh && marketPlugins[0].market_data_source === 'official')
+      // 插件清单来自 CNB / GitHub，不含统计；统计单独读取一次官方统计摘要。
+      const nextStats = marketPlugins.length === 0
         ? buildPluginStatsMap(marketPlugins)
         : buildPluginStatsMap(marketPlugins, await getPluginStatsSummary(forceRefresh))
       if (requestId !== statsRequestRef.current) return
@@ -257,7 +246,7 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
   const [detailPluginId, setVisibleDetailPluginId] = useState<string | null>(routeDetailPluginId)
   const [lastDetailPluginId, setLastDetailPluginId] = useState<string | null>(detailPluginId)
   const displayedDetailPluginId = detailPluginId ?? lastDetailPluginId
-  const reducedMotion = useReducedMotion()
+  const { enabled: motionEnabled } = useMotion()
   const [deferDetailContent, setDeferDetailContent] = useState(false)
   const previousDetailPluginIdRef = useRef(routeDetailPluginId)
   const pendingDetailNavigationRef = useRef<{ pluginId: string | null } | null>(null)
@@ -274,16 +263,16 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
   }, [embedded, navigate])
   const setDetailPluginId = useCallback((pluginId: string | null) => {
     // 先准备滑动状态，避免进入过程中解析文档；返回后保留最近详情以免集中销毁 DOM。
-    setDeferDetailContent(pluginId !== null && !reducedMotion)
+    setDeferDetailContent(pluginId !== null && motionEnabled)
     if (pluginId) setLastDetailPluginId(pluginId)
     setVisibleDetailPluginId(pluginId)
     // 点击只更新当前视图，路由工作推迟到滑动结束，避免阻塞动画首帧。
-    if (reducedMotion) syncDetailAddress(pluginId)
+    if (!motionEnabled) syncDetailAddress(pluginId)
     else pendingDetailNavigationRef.current = { pluginId }
-  }, [reducedMotion, syncDetailAddress])
+  }, [motionEnabled, syncDetailAddress])
   
   useLayoutEffect(() => {
-    if (reducedMotion) {
+    if (!motionEnabled) {
       setDeferDetailContent(false)
       const pending = pendingDetailNavigationRef.current
       if (pending) {
@@ -298,8 +287,8 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
     pendingDetailNavigationRef.current = null
     setVisibleDetailPluginId(routeDetailPluginId)
     if (routeDetailPluginId) setLastDetailPluginId(routeDetailPluginId)
-    setDeferDetailContent(routeDetailPluginId !== null && !reducedMotion)
-  }, [detailPluginId, routeDetailPluginId, reducedMotion, syncDetailAddress])
+    setDeferDetailContent(routeDetailPluginId !== null && motionEnabled)
+  }, [detailPluginId, motionEnabled, routeDetailPluginId, syncDetailAddress])
 
   const handleDetail = useCallback((plugin: PluginInfo) => setDetailPluginId(plugin.id), [setDetailPluginId])
   const handleCloseDetail = useCallback(() => setDetailPluginId(null), [setDetailPluginId])
@@ -339,10 +328,6 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
       (target.manifest.host_application && !isPluginCompatible(target.manifest.host_application.min_version, target.manifest.host_application.max_version, maimaiVersion))
     )) {
       toast({ title: '插件不兼容', description: '该插件清单与当前 MaiBot 版本不兼容。', variant: 'destructive' })
-      return
-    }
-    if (!intent.version && needsCompatibilityModeReleaseDetail(target, maimaiVersion)) {
-      setDetailPluginId(target.id)
       return
     }
     const release = target.releases?.versions.find(version => version.version === intent.version && version.compatible && !version.yanked)
@@ -463,7 +448,7 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
       if (cachedPluginList?.length && !isUnmounted) {
         setPlugins(cachedPluginList)
         setPluginStats(buildPluginStatsMap(cachedPluginList))
-        setStatsStatus(cachedPluginList[0].market_data_source === 'official' ? 'ready' : 'loading')
+        setStatsStatus('loading')
         setLoading(false)
         console.info('加载插件市场中：展示缓存')
       } else {
@@ -607,7 +592,7 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
     if (plugin.builtin) return true
     if (plugin.releases?.sync_error) return false
     if (plugin.releases?.mode === 'releases') {
-      return Boolean(plugin.releases.recommended_version) || needsCompatibilityModeReleaseDetail(plugin, maimaiVersion)
+      return Boolean(plugin.releases.recommended_version)
     }
     if (plugin.releases?.branch_compatible !== undefined) return plugin.releases.branch_compatible
     if (!maimaiVersion) return true
@@ -632,7 +617,7 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
     if (plugin.builtin) return null
     if (plugin.releases?.sync_error) return `版本同步失败：${plugin.releases.sync_error}`
     if (plugin.releases?.mode === 'releases' && !plugin.releases.recommended_version) {
-      return needsCompatibilityModeReleaseDetail(plugin, maimaiVersion) ? null : '没有兼容的稳定版本，请在插件详情查看版本列表'
+      return '没有兼容的稳定版本，请在插件详情查看版本列表'
     }
     if (plugin.releases?.branch_compatible === false) return plugin.releases.branch_reasons?.join('；') || null
     if (!maimaiVersion) return null
@@ -725,11 +710,6 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
         description: getIncompatibleReason(plugin) ?? '插件与当前麦麦版本不兼容',
         variant: 'destructive',
       })
-      return
-    }
-
-    if (needsCompatibilityModeReleaseDetail(plugin, maimaiVersion)) {
-      handleDetail(plugin)
       return
     }
 
@@ -929,11 +909,6 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
       return
     }
 
-    if (needsCompatibilityModeReleaseDetail(plugin, maimaiVersion)) {
-      handleDetail(plugin)
-      return
-    }
-
     try {
       setPluginProgress({
         operation: 'update',
@@ -1101,7 +1076,7 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
         <Card ref={toolbarRef} data-plugin-market-toolbar="true" data-compact={toolbarPinned} className="p-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             {/* 搜索框 */}
-            <div className="relative w-full sm:max-w-md sm:flex-1">
+            <div data-tour="plugin-market-search" className="relative w-full sm:max-w-md sm:flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder="搜索插件..."
@@ -1118,9 +1093,9 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
                 <SelectTrigger
                   aria-label="类型筛选"
                   title="类型筛选"
-                  className="min-w-0 flex-1 gap-2 px-3 sm:w-auto sm:flex-none"
+                  className="min-w-0 flex-1 sm:w-auto sm:flex-none"
                 >
-                  <Filter className="h-4 w-4 shrink-0" />
+                  <Filter className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate text-left">
                     <SelectValue placeholder="选择类型">
                       {pluginTypeFilter === 'all' ? '全部类型' : PLUGIN_TYPE_OPTIONS.find(option => option.value === pluginTypeFilter)?.label}
@@ -1151,10 +1126,10 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
                 <SelectTrigger
                   aria-label="排序"
                   title="排序"
-                  className="min-w-0 flex-1 gap-2 px-3 sm:w-12 sm:flex-none sm:justify-center sm:gap-1 sm:px-2"
+                  className="min-w-0 flex-1 sm:w-auto sm:min-w-[7.5rem] sm:flex-none"
                 >
-                  <ArrowUpDown className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 flex-1 truncate text-left sm:sr-only">
+                  <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-left">
                     <SelectValue placeholder="排序" />
                   </span>
                 </SelectTrigger>
@@ -1301,7 +1276,11 @@ function PluginMarketplacePageContent({ embedded }: Required<PluginMarketplacePa
   return (
     <div className="relative h-full min-h-0 min-w-0 overflow-hidden max-lg:h-auto max-lg:overflow-x-clip max-lg:overflow-y-visible">
       <div
-        className="flex h-full min-h-0 w-full will-change-transform transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none max-lg:h-auto max-lg:items-start"
+        className={
+          motionEnabled
+            ? 'flex h-full min-h-0 w-full will-change-transform transition-transform duration-[var(--motion-duration-normal)] ease-[var(--motion-ease)] motion-reduce:transition-none max-lg:h-auto max-lg:items-start'
+            : 'flex h-full min-h-0 w-full transition-none max-lg:h-auto max-lg:items-start'
+        }
         style={{ transform: detailPluginId ? 'translate3d(-100%, 0, 0)' : 'translate3d(0, 0, 0)' }}
         onTransitionEnd={(event) => {
           if (event.target !== event.currentTarget || event.propertyName !== 'transform') return

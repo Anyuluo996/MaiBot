@@ -449,7 +449,7 @@ class TalkRulesItem(ConfigBase):
     def model_post_init(self, context: Any) -> None:
         super().model_post_init(context)
         if self.rule_type == "group" and is_global_talk_rule_target(self.platform, self.item_id):
-            raise ValueError("动态发言频率规则必须指定平台或群聊 ID；所有群的默认频率请使用总体发言频率")
+            raise ValueError("动态查看频率规则必须指定平台或群聊 ID；所有群的默认频率请使用总体查看频率")
 
     enabled: bool = Field(
         default=True,
@@ -458,7 +458,7 @@ class TalkRulesItem(ConfigBase):
             "x-widget": "switch",
         },
     )
-    """关闭时保留该规则，但不参与发言频率匹配。"""
+    """关闭时保留该规则，但不参与查看频率匹配。"""
 
     platform: str = Field(
         default="",
@@ -515,13 +515,13 @@ class TalkRulesItem(ConfigBase):
         default=0.5,
         json_schema_extra={
             "label": {
-                "zh_CN": "发言频率",
-                "en_US": "Talk frequency",
-                "ja_JP": "発言頻度",
+                "zh_CN": "查看频率",
+                "en_US": "Viewing frequency",
+                "ja_JP": "確認頻度",
             },
         },
     )
-    """该规则下的发言频率；0 更安静，1 按正常频率。"""
+    """该规则下的基础查看频率，取值 0 到 1；0 不主动查看。"""
 
 
 class PrivateReplyPauseRule(ConfigBase):
@@ -554,10 +554,10 @@ DEFAULT_TALK_RULE_GROUP_NAME = "默认"
 
 class TalkRuleGroup(ConfigBase):
     name: str = Field(default=DEFAULT_TALK_RULE_GROUP_NAME)
-    """发言频率规则组名称。"""
+    """查看频率规则组名称。"""
 
     rules: List[TalkRulesItem] = Field(default_factory=list)
-    """组内的发言频率规则，顺序用于相同优先级下的匹配。"""
+    """组内的查看频率规则，顺序用于相同优先级下的匹配。"""
 
 
 class TalkRuleGroups(ConfigBase):
@@ -565,9 +565,9 @@ class TalkRuleGroups(ConfigBase):
         super().model_post_init(context)
         names = [group.name for group in self.groups]
         if any(not name.strip() or name != name.strip() for name in names) or len(names) != len(set(names)):
-            raise ValueError("动态发言规则组名称须非空、无首尾空白且唯一")
+            raise ValueError("动态查看规则组名称须非空、无首尾空白且唯一")
         if self.active_group not in names:
-            raise ValueError(f"找不到启用的动态发言规则组：{self.active_group}")
+            raise ValueError(f"找不到启用的动态查看规则组：{self.active_group}")
 
     active_group: str = Field(default=DEFAULT_TALK_RULE_GROUP_NAME)
     """当前生效的规则组名称。"""
@@ -583,7 +583,7 @@ def get_active_talk_rule_group(config: TalkRuleGroups) -> TalkRuleGroup:
 class ChatReplyTimingConfig(ConfigBase):
     """聊天回复时机与频率配置类"""
 
-    __ui_label__ = "回复频率"
+    __ui_label__ = "查看频率"
     __ui_icon__ = "activity"
 
     message_debounce_mode: Literal["off", "fast", "natural", "steady"] = Field(
@@ -600,15 +600,15 @@ class ChatReplyTimingConfig(ConfigBase):
             "x-option-descriptions": {
                 "off": "关闭防抖，新消息不等待，直接进入判断。",
                 "fast": "安静 1 秒、活跃 3 秒，同人续发 1 秒、换人 0.5 秒。等待更少，但更容易漏接分段补充。",
-                "natural": "默认：安静 2 秒、活跃 5 秒，同人续发 2 秒、换人 0.5 秒。兼顾等待时间和补充消息。",
-                "steady": "安静 4 秒、活跃 7 秒，同人续发 4 秒、换人 2 秒。合并更多判断、多留补充时间，但没有补充时也更慢，并非每个群都能等得更齐。",
+                "natural": "默认：安静 2.5 秒、活跃 6 秒，同人续发 2.5 秒、换人 1 秒；整批最多 10 秒，@或提及后最多 2 秒。兼顾等待时间和补充消息。",
+                "steady": "安静 5 秒、活跃 9 秒，同人续发 5 秒、换人 3 秒；整批最多 12 秒，@或提及后最多 3.5 秒。合并更多判断、多留补充时间，但没有补充时也更慢，并非每个群都能等得更齐。",
             },
         },
     )
     """仅作用于群聊，默认自然，只需选择关闭、快速、自然或沉稳，无需另开开关。
     一批指合并后一起送入判断的消息；新批次按上一条有效消息的间隔选择初始等待：超过 30 秒或没有历史为安静，否则为活跃。同人/换人均与紧邻的上一条消息比较，重新从新消息起计算等待，可提前或延后结束。
-    快速为安静 1 秒、活跃 3 秒、同人 1 秒、换人 0.5 秒：更快，但更容易漏接分段补充。自然为 2/5/2/0.5 秒：默认折中。沉稳为 4/7/4/2 秒：减少更多判断、多留补充机会，也会让没有补充的消息多等，不能保证每个群、每次都更完整。
-    三档共用：裸图开启新批次时至少等 4 秒，后续消息仍按续发规则重算；批次内纯表情包不能延长等待，但可以提前结束；整批从第一条实际收到起最多 8 秒，@或提及后最多 1 秒，连续提及取最早上限。上限优先于其他等待规则。
+    快速为安静 1 秒、活跃 3 秒、同人 1 秒、换人 0.5 秒：更快，但更容易漏接分段补充。自然为 2.5/6/2.5/1 秒：默认折中。沉稳为 5/9/5/3 秒：减少更多判断、多留补充机会，也会让没有补充的消息多等，不能保证每个群、每次都更完整。
+    三档共用：裸图开启新批次时至少等 4 秒，后续消息仍按续发规则重算；批次内纯表情包不能延长等待，但可以提前结束；整批从第一条实际收到起，快速/自然/沉稳最多等待 8/10/12 秒；@或提及后分别最多等待 1/2/3.5 秒，连续提及取最早上限。上限优先于其他等待规则。
     更换等待档位从下一条有效消息起生效，不重置批次或提及上限，不延长已到期批次；选择关闭会结束正在进行的等待，之后新消息不再等待。这里的时间仅指防抖排队，不包含模型生成和发送耗时。
     """
 
@@ -658,15 +658,19 @@ class ChatReplyTimingConfig(ConfigBase):
         json_schema_extra={
             "x-chat-settings": {"scope": "group", "row": 10, "quick": True},
             "label": {
-                "zh_CN": "群聊频率",
-                "en_US": "Group talk frequency",
-                "ja_JP": "グループ発言頻度",
+                "zh_CN": "群聊查看频率",
+                "en_US": "Group viewing frequency",
+                "ja_JP": "グループ確認頻度",
             },
             "x-widget": "slider",
             "step": 0.001,
         },
     )
-    """群聊里麦麦主动说话的频率；越小越安静。"""
+    """群聊基础查看频率。调整后的频率限制在 0 到 1，再取平方作为实际查看概率。0 不主动查看，1 每批查看。
+    Planner 开始思考后连续执行。结束思考或进入定时等待后，普通消息和静默查看都按实际查看概率判定。
+    等待倒计时到期时也按当前查看概率判定一次。
+    根据当前和上一轮上下文的外部消息平均接收间隔预测下一条消息。到期仍无新消息时，这段静默最多判定一次。
+    """
 
     private_reply_paused: bool = Field(
         default=False,
@@ -724,90 +728,20 @@ class ChatReplyTimingConfig(ConfigBase):
     )
     """开启后，被 @ 时会尽量回复。"""
 
-    no_action_backoff_base_seconds: float = Field(
-        default=15,
-        ge=0,
-        json_schema_extra={
-            "x-chat-settings": {"scope": "group", "row": 50},
-            "label": {
-                "zh_CN": "空闲退避基准",
-                "en_US": "Idle backoff base",
-                "ja_JP": "アイドルバックオフ基準",
-            },
-            "x-widget": "input",
-            "x-layout": "inline-right",
-            "x-input-width": "7.5rem",
-            "x-description-display": "icon",
-            "advanced": False,
-        },
-    )
-    """连续决定不回复后，下一次检查前先等多久。"""
-
-    no_action_backoff_cap_seconds: float = Field(
-        default=300,
-        ge=0,
-        json_schema_extra={
-            "x-chat-settings": {"scope": "group", "row": 50},
-            "label": {
-                "zh_CN": "空闲退避上限",
-                "en_US": "Idle backoff cap",
-                "ja_JP": "アイドルバックオフ上限",
-            },
-            "x-widget": "input",
-            "x-description-display": "icon",
-            "advanced": True,
-        },
-    )
-    """不回复退避等待的最长时间。"""
-
-    no_action_backoff_start_count: int = Field(
-        default=2,
-        ge=1,
-        json_schema_extra={
-            "x-chat-settings": {"scope": "group", "row": 60},
-            "label": {
-                "zh_CN": "空闲退避起点",
-                "en_US": "Idle backoff start",
-                "ja_JP": "アイドルバックオフ開始",
-            },
-            "x-widget": "input",
-            "x-description-display": "icon",
-            "advanced": True,
-        },
-    )
-    """连续几次不回复后开始放慢检查。"""
-
-    no_action_backoff_bypass_pending_count: int = Field(
-        default=6,
-        ge=0,
-        json_schema_extra={
-            "x-chat-settings": {"scope": "group", "row": 60},
-            "label": {
-                "zh_CN": "空闲退避绕过消息数",
-                "en_US": "Idle backoff bypass messages",
-                "ja_JP": "アイドルバックオフ迂回メッセージ数",
-            },
-            "x-widget": "input",
-            "x-description-display": "icon",
-            "advanced": True,
-        },
-    )
-    """等待期间新消息达到多少条就立刻重新处理；0 表示不按条数打断等待。"""
-
     talk_rule_groups: TalkRuleGroups = Field(
         default_factory=TalkRuleGroups,
         json_schema_extra={
-            "x-chat-settings": {"scope": "group", "row": 80, "dialog": "动态发言规则"},
+            "x-chat-settings": {"scope": "group", "row": 80, "dialog": "动态查看规则"},
             "label": {
-                "zh_CN": "动态发言规则组",
-                "en_US": "Dynamic talk frequency rule groups",
-                "ja_JP": "動的な発言頻度ルールグループ",
+                "zh_CN": "动态查看规则组",
+                "en_US": "Dynamic viewing frequency rule groups",
+                "ja_JP": "動的な確認頻度ルールグループ",
             },
             "x-widget": "custom",
         },
     )
     """
-    _wrap_为不同场景保存发言频率规则，仅当前规则组内已启用的群聊规则参与匹配。
+    _wrap_为不同场景保存查看频率规则，仅当前规则组内已启用的群聊规则参与匹配。
     """
 
 
@@ -904,16 +838,6 @@ class ChatConfig(ConfigBase):
     __ui_use_subtabs__ = True
     __ui_root_sub_label__ = "聊天设置"
 
-    creative_mode: bool = Field(
-        default=True,
-        json_schema_extra={
-            "x-chat-settings": {"scope": "common", "row": 10},
-            "label": {"zh_CN": "创意模式", "en_US": "Creative mode", "ja_JP": "クリエイティブモード"},
-            "x-widget": "switch",
-        },
-    )
-    """使用单次构建的prompt，激发模型回复表现的创造力，减少AI刻板句式。关闭可能提高缓存率。"""
-
     enable_reply_at: bool = Field(
         default=True,
         json_schema_extra={
@@ -931,15 +855,16 @@ class ChatConfig(ConfigBase):
     max_context_size: int = Field(
         default=50,
         json_schema_extra={
+            "minValue": 30,
+            "maxValue": 300,
             "x-chat-settings": {"scope": "group", "row": 10, "quick": True},
             "label": {
                 "zh_CN": "群聊上下文",
                 "en_US": "Group context size",
                 "ja_JP": "グループ文脈数",
             },
-            "x-widget": "input",
-            "x-layout": "inline-right",
-            "x-input-width": "6.5rem",
+            "x-widget": "slider",
+            "step": 1,
         },
     )
     """群聊回复时参考的最近消息数量；越大越懂上下文，也更耗模型。"""
@@ -947,21 +872,72 @@ class ChatConfig(ConfigBase):
     max_private_context_size: int = Field(
         default=75,
         json_schema_extra={
+            "minValue": 30,
+            "maxValue": 300,
             "x-chat-settings": {"scope": "private", "row": 10, "quick": True},
             "label": {
                 "zh_CN": "私聊上下文",
                 "en_US": "Private context size",
                 "ja_JP": "個別チャット文脈数",
             },
-            "x-widget": "input",
-            "x-layout": "inline-right",
-            "x-input-width": "6.5rem",
+            "x-widget": "slider",
+            "step": 1,
         },
     )
     """私聊回复时参考的最近消息数量。"""
 
+    use_token_limit: bool = Field(
+        default=False,
+        json_schema_extra={
+            "x-chat-settings": {"scope": "group", "row": 11, "quick": True},
+            "label": {"zh_CN": "使用 Token 上限", "en_US": "Use token limit", "ja_JP": "トークン上限を使用"},
+            "x-widget": "switch",
+        },
+    )
+    """群聊改用模型返回的实际输入 Token 用量触发上下文裁切，不再按消息条数限制。"""
+
+    max_context_tokens: int = Field(
+        default=128000,
+        ge=16000,
+        le=1000000,
+        json_schema_extra={
+            "x-chat-settings": {"scope": "group", "row": 12, "quick": True},
+            "label": {"zh_CN": "Token 上限", "en_US": "Token limit", "ja_JP": "トークン上限"},
+            "x-widget": "input",
+            "x-layout": "inline-right",
+            "x-input-width": "8rem",
+            "x-depends-on": "use_token_limit",
+        },
+    )
+    """群聊输入达到此 Token 数后裁切旧历史；范围 16K–1M（1K=1000）。用量由模型响应返回，单次请求可能超过阈值。"""
+
+    private_use_token_limit: bool = Field(
+        default=False,
+        json_schema_extra={
+            "x-chat-settings": {"scope": "private", "row": 11, "quick": True},
+            "label": {"zh_CN": "使用 Token 上限", "en_US": "Use token limit", "ja_JP": "トークン上限を使用"},
+            "x-widget": "switch",
+        },
+    )
+    """私聊改用模型返回的实际输入 Token 用量触发上下文裁切，不再按消息条数限制。"""
+
+    private_max_context_tokens: int = Field(
+        default=128000,
+        ge=16000,
+        le=1000000,
+        json_schema_extra={
+            "x-chat-settings": {"scope": "private", "row": 12, "quick": True},
+            "label": {"zh_CN": "Token 上限", "en_US": "Token limit", "ja_JP": "トークン上限"},
+            "x-widget": "input",
+            "x-layout": "inline-right",
+            "x-input-width": "8rem",
+            "x-depends-on": "private_use_token_limit",
+        },
+    )
+    """私聊输入达到此 Token 数后裁切旧历史；范围 16K–1M（1K=1000）。用量由模型响应返回，单次请求可能超过阈值。"""
+
     reply_timing: ChatReplyTimingConfig = Field(default_factory=ChatReplyTimingConfig)
-    """什么时候回复、回复频率与等待退避配置。"""
+    """什么时候查看、查看频率与消息防抖配置。"""
 
     reply_style: ChatReplyStyleConfig = Field(default_factory=ChatReplyStyleConfig)
     """如何回复、引用回复与聊天 Prompt 配置。"""
@@ -1066,6 +1042,19 @@ class CapabilitiesConfig(ConfigBase):
     )
     """启用聊天附件登记、文件工具、插件 SDK 和 WebUI 文件入口；默认关闭，不依赖 WebUI 开关。关闭后拒绝新的文件操作，不删除已有原件。"""
 
+    load_all_tools: bool = Field(
+        default=False,
+        json_schema_extra={
+            "label": {
+                "zh_CN": "加载所有工具",
+                "en_US": "Load all tools",
+                "ja_JP": "すべてのツールを読み込む",
+            },
+            "x-widget": "switch",
+        },
+    )
+    """每轮向 Planner 加载所有已注册且当前会话可用的工具。可能略微增加输入消耗、加快反应速度，也可能略微影响工具调用准确性。"""
+
     tool_result_condense: bool = Field(
         default=False,
         json_schema_extra={
@@ -1132,7 +1121,7 @@ class ExperimentalConfig(ConfigBase):
             "x-widget": "switch",
         },
     )
-    """实验性功能：Replyer 使用所选语言 Prompt 生成回复，再由同一实际 Replyer 模型翻译为中文。优先于回复缓存模式，翻译会增加耗时和费用。"""
+    """实验性功能：Replyer 使用所选语言 Prompt 生成回复，再由同一实际 Replyer 模型翻译为中文。翻译会增加耗时和费用。"""
 
     super_creative_language: Literal["ja-JP", "ru-RU", "fr-FR", "zh-classical"] = Field(
         default="ja-JP",
@@ -1155,16 +1144,6 @@ class ExperimentalConfig(ConfigBase):
         },
     )
     """仅作用于普通聊天模式：Planner 不调用工具而输出正文时，将正文作为自然语言指导启动一次回复；篇幅、表达偏好和插件相关需求直接写入指导，引用与附件由并行回复补充器编排。关闭时使用原有 reply 工具。切换从下一轮思考生效，Focus 不受影响。"""
-
-    reply_cache: bool = Field(
-        default=False,
-        json_schema_extra={
-            "label": {"zh_CN": "回复缓存模式", "en_US": "Reply cache mode", "ja_JP": "返信キャッシュモード"},
-            "x-widget": "switch",
-        },
-    )
-    """复用本轮 Planner 请求前缀及实际模型，在末尾追加创意模式 Replyer 的完整 system/user 内容生成回复。
-    独立于被动式 replyer；不使用 Replyer 模型配置，强制使用创意模板。缓存命中由服务端决定，缺少 Planner 快照时明确失败。"""
 
     group_attention_drift: GroupAttentionDriftConfig = Field(
         default_factory=GroupAttentionDriftConfig,
@@ -1410,7 +1389,7 @@ class AMemorixIntegrationConfig(ConfigBase):
     """每轮自动注入的人物画像数量上限"""
 
     heuristic_memory_recall_enabled: bool = Field(
-        default=False,
+        default=True,
         json_schema_extra={
             "label": {
                 "zh_CN": "启发式拉起记忆",
@@ -1867,7 +1846,7 @@ class AMemorixPluginConfig(ConfigBase):
     """记忆系统  A-Memorix"""
 
     enabled: bool = Field(
-        default=False,
+        default=True,
         json_schema_extra={
             "label": {
                 "zh_CN": "启用记忆",
@@ -3983,7 +3962,7 @@ class AMemorixConfig(ConfigBase):
             "x-widget": "switch",
         },
     )
-    """是否让普通记忆查询在所有聊天流范围内检索"""
+    """旧全局共享开关，仅用于首次导入独立相通组；之后在相通页面管理。"""
 
     shared_memory_groups: list[ChatStreamGroup] = Field(
         default_factory=list,
@@ -3997,7 +3976,7 @@ class AMemorixConfig(ConfigBase):
             "x-display-as-section": True,
         },
     )
-    """把需要互相参考长期记忆的群聊或私聊放到同一组"""
+    """旧记忆组，仅用于首次导入独立相通组；之后在相通页面管理。"""
 
     episode: AMemorixEpisodeConfig = Field(
         default_factory=AMemorixEpisodeConfig,
@@ -4270,7 +4249,7 @@ class ExpressionConfig(ConfigBase):
             "x-widget": "custom",
         },
     )
-    """_wrap_让多个群聊或私聊共享学到的表达方式。"""
+    """旧表达组，仅用于首次导入独立相通组；之后在相通页面管理。"""
 
     learning_blacklist: List[LearningBlacklistUser] = Field(
         default_factory=list,
@@ -4318,7 +4297,7 @@ class JargonConfig(ConfigBase):
             "x-widget": "custom",
         },
     )
-    """_wrap_让多个群聊或私聊共享学到的黑话。"""
+    """旧黑话组，仅用于首次导入独立相通组；之后在相通页面管理。"""
 
     learning_blacklist: List[LearningBlacklistUser] = Field(
         default_factory=list,
@@ -4545,103 +4524,6 @@ class EmojiConfig(ConfigBase):
     """定期清理未注册表情包缓存，减少磁盘占用；已注册表情包不会被清理。"""
 
 
-class KeywordRuleConfig(ConfigBase):
-    """关键词规则配置类"""
-
-    keywords: list[str] = Field(
-        default_factory=lambda: [],
-        json_schema_extra={
-            "label": {
-                "zh_CN": "关键词",
-                "en_US": "Keywords",
-                "ja_JP": "キーワード",
-            },
-            "x-widget": "custom",
-        },
-    )
-    """要匹配的关键词；命中任意一个即可触发。"""
-
-    regex: list[str] = Field(
-        default_factory=lambda: [],
-        json_schema_extra={
-            "label": {
-                "zh_CN": "正则表达式",
-                "en_US": "Regular expressions",
-                "ja_JP": "正規表現",
-            },
-            "x-widget": "custom",
-        },
-    )
-    """要匹配的正则表达式；适合复杂文本规则。"""
-
-    reaction: str = Field(
-        default="",
-        json_schema_extra={
-            "label": {
-                "zh_CN": "反应提示",
-                "en_US": "Reaction prompt",
-                "ja_JP": "リアクションプロンプト",
-            },
-            "x-widget": "textarea",
-        },
-    )
-    """命中后给麦麦看的提示内容，不会直接当作消息发送。"""
-
-    def model_post_init(self, context: Optional[dict] = None) -> None:
-        """验证配置"""
-        if not self.keywords and not self.regex:
-            raise ValueError("关键词规则必须至少包含keywords或regex中的一个")
-
-        if not self.reaction:
-            raise ValueError("关键词规则必须包含reaction")
-
-        for pattern in self.regex:
-            try:
-                re.compile(pattern)
-            except re.error as e:
-                raise ValueError(f"无效的正则表达式 '{pattern}': {str(e)}") from e
-        return super().model_post_init(context)
-
-
-class KeywordReactionConfig(ConfigBase):
-    """关键词配置类"""
-
-    __ui_parent__ = "message_receive"
-
-    keyword_rules: list[KeywordRuleConfig] = Field(
-        default_factory=lambda: [],
-        json_schema_extra={
-            "label": {
-                "zh_CN": "关键词规则",
-                "en_US": "Keyword rules",
-                "ja_JP": "キーワードルール",
-            },
-            "x-widget": "custom",
-        },
-    )
-    """命中关键词后，给麦麦追加一段固定反应提示。"""
-
-    regex_rules: list[KeywordRuleConfig] = Field(
-        default_factory=lambda: [],
-        json_schema_extra={
-            "label": {
-                "zh_CN": "正则规则",
-                "en_US": "Regex rules",
-                "ja_JP": "正規表現ルール",
-            },
-            "x-widget": "custom",
-        },
-    )
-    """命中正则规则后，给麦麦追加一段固定反应提示。"""
-
-    def model_post_init(self, context: Optional[dict] = None) -> None:
-        """验证配置"""
-        for rule in self.keyword_rules + self.regex_rules:
-            if not isinstance(rule, KeywordRuleConfig):
-                raise ValueError(f"规则必须是KeywordRuleConfig类型，而不是{type(rule).__name__}")
-        return super().model_post_init(context)
-
-
 class ResponsePostProcessConfig(ConfigBase):
     """回复后处理配置类"""
 
@@ -4662,6 +4544,19 @@ class ResponsePostProcessConfig(ConfigBase):
         },
     )
     """开启后会对回复做错别字、分段等后处理。"""
+
+    remove_bracket_content: bool = Field(
+        default=True,
+        json_schema_extra={
+            "label": {
+                "zh_CN": "清理括号内容",
+                "en_US": "Remove bracketed content",
+                "ja_JP": "括弧内の内容を削除",
+            },
+            "x-widget": "switch",
+        },
+    )
+    """规则后处理时清理括号及其包裹的中文内容；关闭后保留括号动作描写，已保护的颜文字不受影响。"""
 
     typing_speed: float = Field(
         default=1.0,

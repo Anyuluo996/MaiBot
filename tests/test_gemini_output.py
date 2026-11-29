@@ -61,8 +61,13 @@ def test_plain_text_untouched():
 
 
 def test_output_instruction_contains_constitution():
-    """五 locale 分支都包含 Markdown 禁用关键词（词形跨语言一致）。"""
-    from src.chat.replyer.maisaka_generator_base import BaseMaisakaReplyGenerator
+    """聊天回复模板（zh/en/ja × 群聊/私聊/追聊）都包含抗漂移的 Markdown 禁用关键词。"""
 
-    instruction = BaseMaisakaReplyGenerator._build_replyer_output_instruction()
-    assert "Markdown" in instruction
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parent.parent
+    for locale in ("zh-CN", "en-US", "ja-JP"):
+        for name in ("group/reply_group", "private/reply_private", "private/reply_private_followup"):
+            relative = f"prompts/{locale}/main/reply/{name}.prompt"
+            text = (project_root / relative).read_text(encoding="utf-8")
+            assert "Markdown" in text, relative

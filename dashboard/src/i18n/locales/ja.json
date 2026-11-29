@@ -53,6 +53,8 @@
       "stop": "Bot と子プロセスの終了を待っています。1 分以上かかる場合があります…",
       "restart": "Bot を停止して再起動しています…"
     },
+    "multiBotManagement": "複数Bot管理",
+    "managePage": "管理ページ",
     "currentBot": "現在の Bot",
     "noSelection": "Bot が未選択です",
     "selectedStopped": "現在の Bot は停止しています",
@@ -92,6 +94,7 @@
       "model": "モデル",
       "adapter": "アダプター",
       "learning": "学習",
+      "mutualGroups": "共有",
       "memory": "記憶",
       "plugin": "プラグイン",
       "market": "マーケット",
@@ -106,7 +109,18 @@
     "keyNeedsBot": "{{label}} · 先に Bot を起動してください",
     "pet": {
       "title": "デスクトップペット",
+      "statusTitle": "デスクトップペットの状態",
+      "statusLoadFailed": "デスクトップペットの状態を取得できませんでした：{{error}}",
       "settings": "ペット設定",
+      "settingsUnavailable": "現在のボットではデスクトップペットの設定を利用できません。",
+      "settingsSaving": "保存中…",
+      "settingsSaved": "デスクトップペットの設定を保存しました",
+      "settingsAutoSaveHint": "編集を止めて2秒後に自動保存します",
+      "settingsInvalidNumber": "{{label}}：有効な数値を入力してください",
+      "settingsMinValue": "{{label}}：{{min}}以上にしてください",
+      "settingsMaxValue": "{{label}}：{{max}}以下にしてください",
+      "skinAutoSaveHint": "スキンを選ぶと自動で保存・適用されます。",
+      "settingsSaveFailed": "デスクトップペットの設定を保存できませんでした",
       "enabledLamp": "ペット有効",
       "mode": {
         "local": "ローカルウィンドウ",
@@ -128,6 +142,9 @@
       "errorTitle": "ペットウィンドウが起動していません",
       "unsupported": "このシステムはローカルウィンドウに対応していません。リモートクライアントを使ってください。",
       "show": "表示",
+      "reload": "ペットを再起動",
+      "reloadHint": "現在の設定でペットを停止して再起動します。未送信の下書きは消去されます",
+      "reloadFailed": "ペットを再起動できませんでした",
       "showFailed": "ペットを表示できませんでした",
       "inputPlaceholder": "ペットに話しかける…",
       "send": "送信",
@@ -191,7 +208,7 @@
     "customReload": "ページを再読み込み",
     "customStop": "ページを停止",
     "customStopped": "ページを停止しました。再読み込みで再開できます。",
-    "customStopRequestRate": "リクエストが多すぎるため停止しました（毎秒20回、瞬間最大200回）。",
+    "customStopRequestRate": "リクエストが多すぎるため停止しました（毎秒{{rate}}回、瞬間最大{{burst}}回）。",
     "customStopLayoutRate": "ページサイズの更新が多すぎるため停止しました。",
     "customStopHeight": "ページの高さが無効、または30000ピクセルを超えたため停止しました。",
     "customStopDuplicateId": "リクエストIDが重複したため停止しました。",
@@ -252,8 +269,10 @@
       "system": "システム"
     },
     "menu": {
+      "mutualGroups": "共有",
       "home": "ホーム",
       "botMainConfig": "ボットメイン設定",
+      "desktopPet": "デスクトップペット",
       "aiModelProvider": "AIモデルプロバイダー",
       "modelManagement": "モデル管理",
       "promptManagement": "Prompt管理",
@@ -261,6 +280,8 @@
       "learning": "学習",
       "expressionManagement": "表現管理",
       "slangManagement": "スラング管理",
+      "contactPeople": "人物",
+      "contacts": "連絡先",
       "personInfo": "人物情報",
       "knowledgeGraph": "長期記憶グラフ",
       "knowledgeBase": "長期記憶",
@@ -615,7 +636,11 @@
       "repliedTitle": "麦麦から返信が届きました",
       "repliedDescription": "返信や話し方に問題がなければ、メッセージプラットフォームの設定に進めます。",
       "keepChatting": "チャットを続ける",
-      "continue": "プラットフォームを設定"
+      "continue": "プラットフォームを設定",
+      "failedTitle": "麦麦からまだ返信がありません",
+      "failedDescription": "モデルの URL、API キー、またはモデル名が間違っている可能性があります。もう一度送るか、モデル設定を確認してください。",
+      "checkModelConfig": "モデル設定を確認",
+      "learnBasics": "基本設定を案内して"
     },
     "botNameFallback": "麦麦",
     "userFallback": "ユーザー",
@@ -712,7 +737,12 @@
       "user": "ユーザーを選択"
     },
     "media": {
-      "audioUnsupported": "お使いのブラウザは音声再生に対応していません",
+      "playVoice": "音声を再生",
+      "pauseVoice": "音声を一時停止",
+      "voiceProgress": "再生位置",
+      "voiceOptions": "音声メッセージのオプション",
+      "playbackSpeed": "再生速度",
+      "voicePlaybackFailed": "この音声を再生できません",
       "emoji": "絵文字",
       "face": "[表情:{{data}}]",
       "file": "[ファイル: {{data}}]",
@@ -787,10 +817,21 @@
       "about": "について"
     },
     "appearance": {
-      "layoutVersion": "レイアウト",
-      "layoutVersionDesc": "クラシックはトップバーとカード型ホームを保ちます。観察レイアウトはトップバーをなくし、サイドバー上部に設定、下部にすべての会話を表示し、ホームは状態ボードになります。デスクトップ幅のみ。",
-      "layoutClassic": "クラシック",
-      "layoutObservation": "観察",
+      "dashboardStyle": "画面スタイル",
+      "dashboardStyles": {
+        "modern": {
+          "label": "モダン",
+          "description": "フラットでモダンなUI"
+        },
+        "future-retro": {
+          "label": "フューチャーレトロ",
+          "description": "高いコントラスト、粗い質感、暖かみのある色、マットな仕上げ"
+        },
+        "millennium": {
+          "label": "ミレニアム",
+          "description": "懐かしい2000年前後のスタイル"
+        }
+      },
       "themeMode": "テーマモード",
       "themeModeDesc": "ライト / ダーク / システムに従う",
       "light": "ライト",
@@ -1065,6 +1106,11 @@
       "resetNotificationStatesAction": "リセット",
       "notificationsResetDone": "通知状態をリセットしました",
       "notificationsResetDoneDesc": "{{count}} 件の状態を消去しました。該当ページを開き直すと反映されます。",
+      "editDefaultPrompt": "デフォルト Prompt を編集",
+      "editDefaultPromptDesc": "有効にすると、Prompt 管理でデフォルト版を保存する際にソースのテンプレートを直接上書きします。アプリの更新で変更が失われる場合があります。",
+      "saveDefaultPrompt": "デフォルト Prompt を上書き",
+      "defaultPromptSaved": "デフォルト Prompt を保存しました",
+      "editingDefaultPromptDesc": "保存すると現在の言語のソーステンプレートを直接上書きし、カスタム版は作成しません。既存のカスタム版は引き続き有効です。このテンプレートを使用するにはデフォルト版を適用してください。",
       "alwaysShowUpdateButton": "更新ボタンを常に表示",
       "alwaysShowUpdateButtonDesc": "更新が検出されていなくても、右上に本体の更新ボタンを常に表示します。すぐに反映されます。",
       "alwaysShowUpdateNotice": "更新ログを常に表示",
@@ -1154,7 +1200,7 @@
       "buildTool": "ビルドツール",
       "openSourceThanks": "使用オープンソースライブラリ",
       "openSourceLicense": "オープンソースライセンス",
-      "openSourceDesc": "このプロジェクトは GitHub で公開されています。Star ⭐ でサポートしてください！",
+      "openSourceDesc": "このプロジェクトは GitHub で公開されています。Star でサポートしてください！",
       "visitGitHub": "GitHub へ進む",
       "appDesc": "MaiBot のモダンな Web 管理インターフェース",
       "maimaiCore": "MaiBot コア",
@@ -1216,13 +1262,13 @@
     "helpLink": "Token がありません。どこで取得できますか？",
     "helpTitle": "アクセスパスワード",
     "helpDesc": "Access Token は MaiBot WebUI にアクセスする唯一の証明情報です。次の方法で取得してください",
-    "method1Title": "方法１：起動ログを確認",
-    "method1Desc": "MaiBot 起動時にコンソールに WebUI Access Token が表示されます。",
-    "method1Example1": "🔑 WebUI Access Token: abc123...",
-    "method1Example2": "💡 この Token で WebUI にログインしてください",
+    "method1Title": "方法１：ホストの起動出力を確認",
+    "method1Desc": "一時パスワードを使用している場合、ホスト起動時の出力にパスワードが表示されます。固定パスワードを設定済みの場合は、そのパスワードを使用してください。起動時には再表示されません。",
+    "method1Example1": "WebUI 临时登录密码：abc123...",
+    "method1Example2": "個別の Bot の実行ログではなく、ホストのコンソール出力を確認してください。",
     "method2Title": "方法２：設定ファイルを確認",
-    "method2Desc": "Token はプロジェクトルートの設定ファイルに保存されています：",
-    "method2FileHint": "このファイルを開いて access_token フィールドの値をコピーしてください",
+    "method2Desc": "パスワードはホストのワークスペース内の次のファイルに保存されています。ワークスペースのパスはホストの起動出力で確認できます：",
+    "method2FileHint": "このファイルを開き、次のフィールドの値をコピーしてください：",
     "securityTipTitle": "セキュリティノート",
     "securityTip1": "Token を安全に保管し、他人に漏洩しないでください",
     "securityTip2": "Token をリセットするには、ログイン後にシステム設定へ進んでください",
@@ -1252,9 +1298,62 @@
     "securitySettings": "セキュリティ設定"
   },
   "setupPage": {
+    "platform": {
+      "local": "接続せずにチャットを始める",
+      "localHint": "WebUI のチャットで会話を始めます。後からアダプター管理でプラットフォームに接続できます。",
+      "loading": "組み込みのチャットプラットフォームを読み込み中…",
+      "loadFailed": "チャットプラットフォームの読み込みに失敗しました",
+      "retry": "再読み込み",
+      "empty": "組み込みのチャットプラットフォームはありません。後からアダプター管理で接続を追加できます。",
+      "connectHint": "設定完了後、選択したプラットフォームの接続設定を開き、アカウント設定とログインを続けます。",
+      "connect": "完了して接続を設定",
+      "startChat": "完了してチャットを開始",
+      "completeDescription": "基本設定を保存しました。選択したチャットプラットフォームの接続設定を続けてください。"
+    },
     "steps": {
+      "chatPlatform": {
+        "title": "チャットプラットフォームを選択",
+        "description": "組み込みのチャットプラットフォームに接続するか、接続せずに麦麦とチャットを始めます。"
+      },
+      "nickname": {
+        "title": "名前を決める",
+        "label": "ニックネーム",
+        "description": ""
+      },
+      "defineModel": {
+        "title": "モデルの提供元を設定",
+        "label": "モデルを定義",
+        "description": ""
+      },
+      "replyer": {
+        "title": "返信モデルを設定",
+        "description": "このモデルが話し方を決めます。文章力と表現力に優れたモデルが適しています。"
+      },
+      "planner": {
+        "title": "行動モデルを設定",
+        "description": "このモデルが麦麦の行動を決めます。タスクを理解し、ツールを使えるエージェント対応モデルを選んでください。"
+      },
+      "basicSettings": {
+        "title": "設定",
+        "description": ""
+      },
+      "groupReplies": {
+        "title": "グループ返信",
+        "description": "有効にすると、グループで @メンションされたときにできるだけ返信します。",
+        "label": "@メンションへの返信を優先"
+      },
+      "desktopPet": {
+        "title": "デスクトップペット",
+        "description": "",
+        "label": "デスクトップペットを有効にする",
+        "hint": "デスクトップペットには Windows のデスクトップ環境が必要です。\nサーバーに導入している場合は、後から設定でデスクトップペットへのリモート接続を構成できます。"
+      },
+      "dashboardAppearance": {
+        "title": "画面スタイル",
+        "description": ""
+      },
       "botProfile": {
-        "title": "基本情報と人格",
+        "title": "人格",
         "description": "ニックネーム、人格、返信スタイルを設定します"
       },
       "customToken": {
@@ -1267,15 +1366,19 @@
         "description": "ボットの基本情報を設定します"
       },
       "personality": {
-        "title": "人格設定",
-        "description": "ボットの性格や話し方を定義します"
+        "title": "人格を作成",
+        "choose": "どちらの方法で始めますか？",
+        "templateTitle": "テンプレートを選ぶ",
+        "editTitle": "人格を編集",
+        "template": "既存のテンプレートを使う",
+        "manual": "自分で書く"
       },
       "apiProvider": {
         "title": "API設定",
         "description": "APIプロバイダーを設定します"
       },
       "modelSetup": {
-        "title": "モデル設定",
+        "title": "モデル",
         "description": "planner と replyer モデルを設定します"
       }
     },
@@ -1298,8 +1401,8 @@
       "enterProviderName": "APIプロバイダー名を入力してください",
       "enterBaseUrl": "API Base URL を入力してください",
       "enterApiKey": "API Key を入力してください",
-      "enterPlannerModelIdentifier": "planner モデル識別子を入力してください",
-      "enterReplyerModelIdentifier": "replyer モデル識別子を入力してください",
+      "enterPlannerModelIdentifier": "行動モデルの識別子を入力してください",
+      "enterReplyerModelIdentifier": "返信モデルの識別子を入力してください",
       "customTokenInvalid": "Token が要件を満たしていません：{{failedRules}}"
     },
     "toast": {
@@ -1314,7 +1417,7 @@
       "completeFailedTitle": "設定の完了に失敗しました",
       "skipFailedTitle": "セットアップのスキップに失敗しました",
       "customTokenSuccessTitle": "Token を更新しました",
-      "customTokenSuccessDescription": "新しいカスタム Token で再度ログインしてから、設定を続けてください。",
+      "customTokenSuccessDescription": "新しいパスワードでログインしました。設定を続けられます。",
       "unknownError": "不明なエラー"
     },
     "actions": {
@@ -1354,6 +1457,8 @@
         "noticeDescription": "ランダム Token は次回起動時に変わります。固定のカスタム Token を設定し、今後の WebUI ログインに使用してください。",
         "label": "カスタム Token *",
         "placeholder": "新しいパスワードを入力",
+        "confirmation": "新しいパスワードを再入力",
+        "mismatch": "パスワードが一致しません。",
         "description": "保存後、現在のログインは無効になります。新しい Token で再度ログインしてください。",
         "requirements": "Token の要件",
         "show": "表示",
@@ -1413,17 +1518,17 @@
         "personality": {
           "label": "人格特性",
           "placeholder": "ボットの人格や設定を説明してください（120文字以内推奨）",
-          "description": "botの核となる性格を記述し、botの自己認識に影響します"
+          "description": "性格の特徴と大事な情報"
         },
         "behaviorStyle": {
           "label": "行動スタイル",
           "placeholder": "会話に参加するタイミングや、様子を見る・静かにする場面を記述",
-          "description": "botの行動を記述し、行動の仕方を決めます"
+          "description": "チャット中の振る舞いと物事への取り組み方"
         },
         "replyStyle": {
           "label": "話し方",
           "placeholder": "ボットの話し方や表現の癖を説明してください",
-          "description": "botの話し方や口調に直接影響します"
+          "description": "話し方"
         },
         "multipleReplyStyle": {
           "label": "代替返信スタイル",
@@ -1474,7 +1579,7 @@
       },
       "apiProvider": {
         "providerName": {
-          "label": "APIプロバイダー名 *",
+          "label": "プロバイダー",
           "placeholder": "例: OpenAI、DeepSeek、自ホストサービス",
           "description": "この名前は model_config.toml に保存され、下のモデルから参照されます"
         },
@@ -1483,11 +1588,14 @@
           "description": "OpenAI互換エンドポイントを入力してください。例: https://api.example.com/v1"
         },
         "apiKey": {
-          "label": "API Key *",
+          "label": "API キー",
           "description": "このプロバイダーの API Key を入力してください",
           "show": "API Key を表示",
           "hide": "API Key を非表示"
-        }
+        },
+        "presetSelect": "プリセットのプロバイダーを選択",
+        "usePreset": "プリセット",
+        "useCustom": "カスタム"
       },
       "modelSetup": {
         "identifierPlaceholder": "モデル ID を入力",
@@ -1510,7 +1618,44 @@
             "label": "ビジョンを有効化"
           }
         },
-        "saveHint": "より詳細なタスク割り当ては後で設定できます。"
+        "saveHint": "より詳細なタスク割り当ては後で設定できます。",
+        "fetching": "モデル一覧を取得中…",
+        "fetchFailed": "{{error}}。モデル ID を手動で入力してください。",
+        "enableThinking": "思考を有効化",
+        "effort": {
+          "label": "思考の強さ",
+          "low": "低",
+          "high": "高",
+          "max": "最大"
+        }
+      }
+    },
+    "errors": {
+      "loadStatus": "セットアップ状態の読み込みに失敗しました",
+      "loadBot": "Bot 設定の読み込みに失敗しました",
+      "loadPersonality": "人格設定の読み込みに失敗しました",
+      "loadModel": "モデル設定の読み込みに失敗しました",
+      "fetchModels": "モデル一覧の取得に失敗しました",
+      "emptyModelList": "プロバイダーから返されたモデル一覧が空です",
+      "saveBot": "Bot 設定の保存に失敗しました",
+      "savePersonality": "人格設定の保存に失敗しました",
+      "saveProvider": "API プロバイダー設定の保存に失敗しました",
+      "saveModel": "モデル設定の保存に失敗しました",
+      "complete": "セットアップ完了の記録に失敗しました",
+      "updateToken": "トークンの更新に失敗しました"
+    },
+    "connectionTest": {
+      "hint": "モデルを呼び出せるか事前に確認できます。結果は参考情報です。",
+      "button": "接続テスト",
+      "testing": "テスト中…",
+      "passed": "成功",
+      "failed": "失敗",
+      "passedWithLatency": "成功（{{latency}}）",
+      "saveFailed": "設定を保存できなかったため、テストできませんでした：{{error}}",
+      "canContinue": "テストに失敗してもセットアップは完了できます。後からモデル設定ページで調整できます。",
+      "roles": {
+        "planner": "行動モデル",
+        "replyer": "返信モデル"
       }
     }
   },
@@ -1555,19 +1700,19 @@
   "restart": {
     "preparing": "再起動を準備中",
     "preparingDesc": "再起動リクエストを送信中...",
-    "preparingTip": "🔄 MaiBot の再起動を準備中...",
+    "preparingTip": "MaiBot の再起動を準備中...",
     "restarting": "MaiBot を再起動中",
     "restartingDesc": "しばらくお待ちください、MaiBot が再起動中です...",
-    "restartingTip": "🔄 設定を保存しました、メインプロセスを再起動中...",
+    "restartingTip": "設定を保存しました、メインプロセスを再起動中...",
     "checking": "サービス状態を確認中",
     "checkingDesc": "サービスの回復を待機中... ({{current}}/{{max}})",
-    "checkingTip": "⏳ サービスの回復を待機中、ページを閉じないでください...",
+    "checkingTip": "サービスの回復を待機中、ページを閉じないでください...",
     "success": "再起動成功",
     "successDesc": "ログインページにリダイレクト中...",
-    "successTip": "✅ 設定が適用されました、サービスは正常に動作しています",
+    "successTip": "設定が適用されました、サービスは正常に動作しています",
     "failed": "再起動タイムアウト",
     "failedDesc": "サービスが予定時間内に回復しませんでした",
-    "failedTip": "⚠️ 長時間応答がない場合は、手動で再起動してください",
+    "failedTip": "長時間応答がない場合は、手動で再起動してください",
     "refreshPage": "ページを更新",
     "retryCheck": "再試行",
     "elapsed": "経過時間:"
@@ -1682,7 +1827,7 @@
     "items": {
       "home": "ホーム",
       "homeDesc": "ダッシュボード概要を表示",
-      "chatDesc": "チャットの会話設定でグループの返信頻度を確認できます。頻度が 0 の場合、メッセージを受信しても Planner は呼び出されません。個別チャットの一時停止は別設定です。",
+      "chatDesc": "チャットの会話設定でグループの確認頻度を確認できます。頻度が 0 の場合、メッセージを受信しても Planner は呼び出されません。個別チャットの一時停止は別設定です。",
       "botConfig": "ボットメイン設定",
       "botConfigDesc": "ボットの詳細設定と共有グループを設定",
       "model": "モデル設定",
@@ -2120,7 +2265,7 @@
       "description": "入力トークンのキャッシュヒット状況",
       "hitRate": "キャッシュヒット率",
       "all": "すべて",
-      "chat": "チャット",
+      "core": "コア",
       "hitTokens": "ヒットToken",
       "missTokens": "未ヒットToken",
       "eligibleTokens": "集計対象 {{value}} Token"
@@ -2316,7 +2461,120 @@
     "check": "更新を確認",
     "apply": "更新してホストを再起動",
     "current": "適用できる更新はありません",
+    "lastUpdateTime": "前回の更新実行時間：{{started}} — {{finished}}",
     "updated": "前回の更新は成功しました",
     "restarting": "The host is updating and restarting. Waiting to reconnect. If rollback fails, check the terminal and restart manually after repair."
+  },
+  "tour": {
+    "controls": {
+      "back": "戻る",
+      "close": "閉じる",
+      "last": "完了",
+      "next": "次へ",
+      "nextWithProgress": "次へ ({step}/{steps})",
+      "open": "ガイドを開く",
+      "skip": "スキップ"
+    },
+    "basicFeatures": {
+      "personality": {
+        "title": "人格",
+        "content": "麦麦がどんな人物かをここに書きます。性格・立場・話す視点はすべてここから決まります。ハイライト内で直接編集してみてください。"
+      },
+      "replyStyle": {
+        "title": "話し方",
+        "content": "返信の口調や長さを調整します。短め・元気・丁寧などに変えられます。編集後は保存を忘れずに。"
+      },
+      "talkValue": {
+        "title": "グループ確認頻度",
+        "content": "通常のグループメッセージをまとめて受け取るたびに、この確率で思考を開始します。開始後は終了または待機まで思考を続けます。待機中にメッセージが届いたときも、タイマーが満了したときも、その時点の確率で思考を再開するか判定します。タイマー満了時の判定は一度だけです。"
+      },
+      "plugins": {
+        "title": "プラグインマーケット",
+        "content": "ここでプラグインを検索・インストールして、麦麦に新しい機能を追加できます。設定は「プラグイン設定」で調整できます。"
+      },
+      "knowledgeBase": {
+        "title": "ナレッジベース",
+        "content": "「インポート/エクスポート」で資料を取り込むと、麦麦が会話で参考にします。会話から記憶も自動で蓄積されます。"
+      },
+      "done": {
+        "title": "基本設定は以上です",
+        "content": "変更した設定はすべて左のメニューからいつでも調整できます。さっそく麦麦と話してみましょう！"
+      }
+    }
+  },
+  "promptBlocks": {
+    "title": "Block の内容",
+    "close": "閉じる",
+    "loading": "実際の内容を読み込み中…",
+    "actual": "実際の指示",
+    "example": "動的な内容の例（実際の履歴ではありません）",
+    "edit": "対応するテンプレートを編集",
+    "genericExample": "例：{{name}} はリクエスト作成時に現在の文脈に置き換わります。",
+    "styles": {
+      "简短表达": "短文",
+      "正常回复": "通常",
+      "长回复": "長文"
+    },
+    "descriptions": {
+      "identity": "現在のボットの名前、別名、人格設定から生成します。",
+      "style": "人格設定の表現スタイル。今回ランダムな代替スタイルが選ばれた場合は、その内容に置き換える。",
+      "history": "各回の実際のチャット履歴。画像を含む場合があり、対応する発言とともに返信の User テンプレートへ展開します。",
+      "expression": "今回の会話に合わせて選ばれた表現習慣。空の場合があります。Mai Replier では通常省略されます。",
+      "analysis": "reply ツールの chat_anlyze による会話の状況と重要な事実。対応テンプレートは内容を包む文面です。",
+      "time": "リクエストを作成した時点の現在時刻です。",
+      "target": "実際の返信対象から生成するメッセージ情報。自発的な発言では空の場合があります。",
+      "requirements": "今回の追加要件やプラグインからの情報。なければ空です。",
+      "attention": "現在のチャット設定から生成する注意事項や注意力の指示。空の場合があります。",
+      "duplicate": "同じ対象へ最近返信した場合の注意文。それ以外は空です。",
+      "attachment": "本文とともに送信する画像やスタンプなどの情報。なければ空です。",
+      "template": "対応テンプレートで現在適用されている内容です。内部の変数はリクエスト作成時に展開されます。",
+      "unknown": "このテンプレートを使用するモジュールがリクエスト作成時に設定する変数です。意味はテンプレートによって異なります。",
+      "instruction": "返信生成で現在使用する実際の短い指示です。返信の長さに応じて選択されます。",
+      "background": "グループ・個別チャット共通のプロンプトと、このチャット専用のプロンプトを組み合わせた背景情報です。未設定の部分は省略し、両方が空なら block 全体が空になります。"
+    },
+    "examples": {
+      "identity": "あなたの名前は麦麦です。\nグループで自然に会話するのが好きです。",
+      "name": "麦麦",
+      "style": "自然な話し言葉を使い、無理な修辞を避ける。",
+      "history": "[21:58:03] 太郎：今夜一緒にゲームする？\n[21:58:10] 花子：いいよ、あと10分待って。",
+      "expression": "少し待ってほしいときに「ちょっと待って」を使う。",
+      "analysis": "今夜のゲームの約束について、開始時刻を確認する必要がある。",
+      "time": "2026-11-15 22:00:00",
+      "target": "太郎への返信：今夜一緒にゲームする？",
+      "requirements": "今回は具体的な理由を説明する。",
+      "duplicate": "このメッセージには最近返信済み。同じ内容を繰り返さない。",
+      "attachment": "本文の後に画像を別途送信する。",
+      "background": "このチャットの背景情報は以下のとおりです。主に技術的な話題を扱います。\nこのグループのメンバーは一緒にボットを開発しています。"
+    }
+  },
+  "promptFolders": {
+    "default": "通常モード",
+    "mai_replier": "Mai Replier",
+    "common": "共通",
+    "writing": "執筆",
+    "group": "グループ",
+    "private": "個別チャット",
+    "focus": "Focus モード"
+  },
+  "promptCompare": {
+    "rightVersion": "右側 Prompt のバージョン",
+    "defaultVersion": "デフォルト版",
+    "saveNew": "新しい版として保存",
+    "saveChanges": "変更を保存",
+    "saving": "保存中",
+    "saved": "保存済み",
+    "saveFailed": "Prompt の保存に失敗しました",
+    "loadFailed": "Prompt バージョンの読み込みに失敗しました",
+    "unsavedRight": "右側 Prompt に未保存の変更があるか、処理中です",
+    "saveRightFirst": "右側の変更を保存し、処理が完了してからテンプレートを切り替えるか2列表示を終了してください。",
+    "title": "2列編集",
+    "description": "左右の Prompt を個別に編集・保存します。現在の言語：{{language}}。",
+    "left": "左の Prompt",
+    "right": "右の Prompt",
+    "choose": "Prompt を選択",
+    "current": "現在の編集内容（未保存の変更を含む）",
+    "applied": "現在適用中のバージョン",
+    "chooseFromDirectory": "左の一覧から2つ目の Prompt を選択してください",
+    "exit": "左右表示を終了"
   }
 }
