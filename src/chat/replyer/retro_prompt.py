@@ -54,6 +54,8 @@ from src.maisaka.context.messages import (
     SessionBackedMessage,
     build_context_items_from_history_entry,
 )
+from src.maisaka.context.planner_messages import is_bot_authored_message
+from src.maisaka.scenes.prompting import localized_text
 from src.maisaka.visual.deferred_images import transform_context_image
 
 RETRO_REPLY_TARGET_CONTENT_LIMIT = 300
@@ -62,6 +64,43 @@ RETRO_REPLY_TARGET_CONTENT_LIMIT = 300
 RETRO_RECENT_IMAGE_COUNT = 3
 RETRO_RECENT_IMAGE_MAX_SIDE = 640
 RETRO_OLDER_IMAGE_MAX_SIDE = 128
+
+
+def self_speaker_label(bot_name: str) -> str:
+    """自身发言的说话人标记，与回复模板「标注 {bot_name}(你) 的发言是你自己的发言」一致。"""
+
+    return localized_text(
+        {
+            "zh-CN": f"{bot_name}(你)",
+            "en-US": f"{bot_name}(you)",
+            "ja-JP": f"{bot_name}(あなた)",
+            "ru-RU": f"{bot_name}(вы)",
+            "fr-FR": f"{bot_name}(vous)",
+        }
+    )
+
+
+def other_speaker_label(name: str, bot_name: str, *, is_group: bool) -> str:
+    """给与自身指代撞形的对方名字补身份标注。
+
+    模板以「{bot_name}(你)」标记自身发言、以「{名字}说：」标记发言：名字以「你/您」结尾
+    （如「林夕你说：」）会被读成第二人称，名字与 bot 昵称相同会被读成自身发言，
+    嵌着「昵称(」则整行与自身标记撞形。
+    """
+
+    if name.startswith(f"{bot_name}("):
+        return name.replace("(", "（").replace(")", "）")
+    if not name or not (name == bot_name or name.endswith(("你", "您"))):
+        return name
+    return name + localized_text(
+        {
+            "zh-CN": "（群友）" if is_group else "（对方）",
+            "en-US": " (member)" if is_group else " (them)",
+            "ja-JP": "（メンバー）" if is_group else "（相手）",
+            "ru-RU": " (участник)" if is_group else " (собеседник)",
+            "fr-FR": " (membre)" if is_group else " (interlocuteur)",
+        }
+    )
 
 
 def _resize_retro_image(part: ContextImagePart, max_side: int) -> ContextImagePart:
@@ -300,9 +339,7 @@ class RetroReplyPromptMixin:
 
         session_id = self._resolve_session_id(stream_id)
         scene = self._get_reply_scene(session_id)
-        self_reply = reply_message is not None and is_bot_self(
-            reply_message.platform, reply_message.message_info.user_info.user_id,
-        )
+        self_reply = reply_message is not None and is_bot_authored_message(reply_message)
         return scene.prompts.select_chat_reply_template(
             self_reply=self_reply,
             mai_replier=mai_replier,
@@ -375,7 +412,7 @@ class RetroReplyPromptMixin:
 
         # 没有目标消息时（插件直接调用回复器），沿用最近一条对方发言的发送者
         for message in reversed(chat_history):
-            if not isinstance(message, SessionBackedMessage) or message.source_kind != "user":
+            if not isinstance(message, SessionBackedMessage) or is_bot_authored_message(message.original_message):
                 continue
             speaker, _ = parse_speaker_content(message.processed_plain_text)
             if speaker:
@@ -394,6 +431,7 @@ class RetroReplyPromptMixin:
 
         user_info = reply_message.message_info.user_info
         sender_name = user_info.user_cardname or user_info.user_nickname or user_info.user_id
+        is_group = reply_message.message_info.group_info is not None
         _, visible_content = parse_speaker_content(
             build_session_message_visible_text(reply_message, include_reply_components=False)
         )
@@ -402,7 +440,9 @@ class RetroReplyPromptMixin:
             for message in (chat_history or [])
             if isinstance(message, ContentContextMessage) and message.message_id
         }
-        references = self._build_retro_references(reply_message.raw_message, history_by_id)
+        references = self._build_retro_references(
+            reply_message.raw_message, history_by_id, platform=reply_message.platform, is_group=is_group,
+        )
         target_content = self._normalize_content(
             visible_content,
             limit=RETRO_REPLY_TARGET_CONTENT_LIMIT,
@@ -411,10 +451,11 @@ class RetroReplyPromptMixin:
             return ""
 
         reference_text = " ".join(references)
-        if is_bot_self(reply_message.platform, user_info.user_id):
+        if is_bot_authored_message(reply_message):
             if references:
                 return f"你现在想补充说明你刚刚自己的发言内容：你{reference_text} 说：{target_content}"
             return f"你现在想补充说明你刚刚自己的发言内容：{target_content}"
+        sender_name = other_speaker_label(sender_name, global_config.bot.nickname, is_group=is_group)
         if references:
             return f"现在{sender_name}{reference_text} 说：{target_content} 引起了你的注意"
         return f"现在{sender_name}说的：{target_content} 引起了你的注意"
@@ -450,15 +491,21 @@ class RetroReplyPromptMixin:
         speaker, content = parse_speaker_content(message.render_visible_text(include_reply_components=False))
         content = content.strip()
         sequence = message.media_sequence
-        references = self._build_retro_references(sequence, history_by_id)
+        is_session_message = isinstance(message, SessionBackedMessage)
+        platform = message.original_message.platform if is_session_message else ""
+        is_group = is_session_message and message.original_message.message_info.group_info is not None
+        references = self._build_retro_references(
+            sequence, history_by_id, platform=platform, is_group=is_group,
+        )
 
         if not content and not references:
             return ""
         bot_name = global_config.bot.nickname
-        if message.source_kind == "guided_reply":
-            speaker = f"{bot_name}(你)"
-        elif bot_name and speaker == bot_name:
-            speaker = "你"
+        is_self_message = is_session_message and is_bot_authored_message(message.original_message)
+        if is_self_message:
+            speaker = self_speaker_label(bot_name)
+        elif speaker:
+            speaker = other_speaker_label(speaker, bot_name, is_group=is_group)
 
         timestamp = translate_timestamp_to_human_readable(message.timestamp.timestamp(), mode="normal_no_YMD")
         reference_text = " ".join(references)
@@ -468,13 +515,21 @@ class RetroReplyPromptMixin:
             prefix = f"[{timestamp}] {speaker}说：" if speaker else f"[{timestamp}]"
         return f"{prefix}{content}"
 
-    @staticmethod
     def _build_retro_references(
+        self,
         sequence: MessageSequence,
         history_by_id: Optional[Dict[str, ContentContextMessage]] = None,
+        *,
+        platform: str,
+        is_group: bool,
     ) -> List[str]:
-        """统一渲染聊天历史和当前回复目标的引用，优先使用上下文中最新的原消息。"""
+        """统一渲染聊天历史和当前回复目标的引用，优先使用上下文中最新的原消息。
 
+        被引用的是麦麦自己的消息时，说话人与对话行一样标成 ``{bot_name}(你)``，
+        不以第三人称出现；目标不在上下文时按引用组件保存的发送者账号判断。
+        """
+
+        bot_name = global_config.bot.nickname
         references: List[str] = []
         for component in sequence.components:
             if not isinstance(component, ReplyComponent):
@@ -484,6 +539,7 @@ class RetroReplyPromptMixin:
                 target_speaker, target_content = parse_speaker_content(
                     target.render_visible_text(include_reply_components=False)
                 )
+                is_bot = isinstance(target, SessionBackedMessage) and is_bot_authored_message(target.original_message)
             else:
                 # 引用目标不在当前上下文时，使用引用组件已保存的原消息内容，不查询数据库。
                 target_speaker = (
@@ -492,7 +548,12 @@ class RetroReplyPromptMixin:
                     or component.target_message_sender_id
                 )
                 target_content = component.target_message_content or ""
+                is_bot = is_bot_self(platform, component.target_message_sender_id)
             target_name = target_speaker or component.target_message_id
+            if is_bot:
+                target_name = self_speaker_label(bot_name)
+            else:
+                target_name = other_speaker_label(target_name, bot_name, is_group=is_group)
             target_content = target_content.strip()
             reference = (
                 f"[回复了{target_name}的消息: {target_content}]" if target_content else f"[回复了{target_name}的消息]"

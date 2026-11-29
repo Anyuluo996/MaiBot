@@ -446,6 +446,10 @@ def _describe_message_sequence(message_sequence: MessageSequence) -> str:
 def _build_processed_plain_text(message: SessionMessage) -> str:
     """为出站消息构造轻量纯文本摘要。
 
+    只描述这条消息自身的内容。引用回复中被引用的原话属于被引用者，由 ReplyComponent 的
+    目标字段和 ``reply_to`` 承载，不并入正文；否则麦麦的发言文本会无标记地带上别人的话，
+    叠加 at 时还会把 ``@昵称`` 夹在两段话中间。
+
     Args:
         message: 待发送的内部消息对象。
 
@@ -455,7 +459,7 @@ def _build_processed_plain_text(message: SessionMessage) -> str:
     processed_parts: List[str] = []
     for component in message.raw_message.components:
         if isinstance(component, TextComponent):
-            processed_parts.append(component.text)
+            processed_parts.append(component.text.strip())
             continue
 
         if isinstance(component, ImageComponent):
@@ -477,10 +481,6 @@ def _build_processed_plain_text(message: SessionMessage) -> str:
         if isinstance(component, AtComponent):
             at_target = component.target_user_cardname or component.target_user_nickname or component.target_user_id
             processed_parts.append(f"@{at_target}")
-            continue
-
-        if isinstance(component, ReplyComponent):
-            processed_parts.append(component.target_message_content or "[回复消息]")
             continue
 
         if isinstance(component, DictComponent):
@@ -672,6 +672,8 @@ async def _prepare_message_for_platform_io(
             raise ValueError("set_reply=True 时必须提供 reply_message_id")
         _ensure_reply_component(message, reply_message_id, reply_message)
 
+    # 调用方传入的纯文本可能带引用提示（如 reply 工具的「[引用消息]…」段），引用关系已由组件承载，
+    # 带引用发送时按最终组件重新生成正文，入库与 Hook 拿到的都是麦麦自己的发言。
     if set_reply or not message.processed_plain_text:
         message.processed_plain_text = _build_processed_plain_text(message)
     from src.files.service import disk_call, get_file_service

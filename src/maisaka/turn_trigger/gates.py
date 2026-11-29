@@ -6,6 +6,8 @@ from typing import Literal, Optional, Sequence, Set, TYPE_CHECKING
 import time
 
 from src.chat.message_receive.message import SessionMessage
+from src.maisaka.context.messages import SessionBackedMessage
+from src.maisaka.context.planner_messages import is_bot_authored_message
 
 from .dynamic_gate import DynamicReplyGate
 from .messages import filter_external_messages
@@ -144,7 +146,9 @@ class DynamicReplyTurnGate:
         for message in reversed(self._runtime._chat_history):
             if not message.count_in_context:
                 continue
-            is_self_message = message.source == "guided_reply"
+            is_self_message = isinstance(message, SessionBackedMessage) and is_bot_authored_message(
+                message.original_message
+            )
             # 外部消息按接收时刻统计活跃度；自身发言仍按本机发送时间计算。
             activity_time = message.timestamp if is_self_message else message.received_at
             if activity_time is None:

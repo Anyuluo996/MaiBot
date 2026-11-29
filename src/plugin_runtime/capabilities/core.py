@@ -277,7 +277,7 @@ class RuntimeCoreCapabilityMixin:
                 raise ValueError("replyable 必须为布尔值")
             if replyable:
                 from src.maisaka.context.history import build_prefixed_message_sequence, build_session_message_visible_text
-                from src.maisaka.context.planner_messages import build_planner_prefix
+                from src.maisaka.context.planner_messages import build_planner_prefix, is_bot_authored_message
 
                 # 可回复的插件材料保留真实作者和外部 ID，仅追加历史，不触发逐条入站回复。
                 stream = runtime.chat_stream
@@ -300,11 +300,14 @@ class RuntimeCoreCapabilityMixin:
                     timestamp=message.timestamp,
                     user_name=user.user_nickname,
                     message_id=message.message_id,
+                    is_self_message=is_bot_authored_message(message),
                 )
                 context_message = SessionBackedMessage.from_session_message(
                     message,
                     raw_message=build_prefixed_message_sequence(message.raw_message, prefix),
-                    visible_text=build_session_message_visible_text(message),
+                    visible_text=build_session_message_visible_text(
+                        message, include_reply_components=not is_bot_authored_message(message),
+                    ),
                     source_kind=source_kind,
                 )
             else:

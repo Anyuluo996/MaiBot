@@ -53,6 +53,7 @@ from src.maisaka.context.messages import (
     SessionBackedMessage,
     ToolResultMessage,
 )
+from src.maisaka.context.planner_messages import is_bot_authored_message
 from src.maisaka.display.runtime_mixin import MaisakaRuntimeDisplayMixin
 from src.maisaka.display.stage_status_board import remove_stage_status, update_stage_status
 from src.maisaka.focus import focus_mode_manager
@@ -512,8 +513,7 @@ class MaisakaHeartFlowChatting(MaisakaRuntimeDisplayMixin):
     def _resolve_restored_message_source_kind(message: SessionMessage) -> str:
         """根据发送者身份区分恢复消息来自用户还是麦麦自己。"""
 
-        user_info = message.message_info.user_info
-        if is_bot_self(message.platform, user_info.user_id):
+        if is_bot_authored_message(message):
             return "guided_reply"
         return "user"
 
@@ -588,14 +588,14 @@ class MaisakaHeartFlowChatting(MaisakaRuntimeDisplayMixin):
                 quote_ids=extract_quote_ids_from_message_sequence(message.raw_message),
                 include_message_id=not message.is_notify and bool(message.message_id),
                 include_chat_id=include_chat_id,
-                is_self_message=source_kind == "guided_reply",
+                is_self_message=is_bot_authored_message(message),
             )
             history_message = SessionBackedMessage.from_session_message(
                 message,
                 raw_message=build_prefixed_message_sequence(message.raw_message, planner_prefix),
                 visible_text=build_session_message_visible_text(
                     message,
-                    include_reply_components=source_kind != "guided_reply",
+                    include_reply_components=not is_bot_authored_message(message),
                 ),
                 source_kind=source_kind,
             )

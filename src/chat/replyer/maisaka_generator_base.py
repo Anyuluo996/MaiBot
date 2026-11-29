@@ -59,7 +59,10 @@ from src.maisaka.context.messages import (
     SessionBackedMessage,
     build_context_items_from_history_entry,
 )
-from src.maisaka.context.planner_messages import extract_quote_ids_from_message_sequence
+from src.maisaka.context.planner_messages import (
+    extract_quote_ids_from_message_sequence,
+    is_bot_authored_message,
+)
 from src.maisaka.context.compaction import PlannerRequestSnapshot
 from src.llm_models.model_client.base_client import ResponseRequest
 from src.maisaka.display.prompt_cli_renderer import PromptCLIVisualizer
@@ -172,9 +175,9 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         return ""
 
     def _extract_guided_bot_reply(self, message: SessionBackedMessage) -> str:
-        # 只能根据结构化来源字段判断是否为 bot 自身写回的历史消息，
+        # 只能按发送者账号判断是否为 bot 自身写回的历史消息，
         # 不能依赖昵称/群名片等可控文本，避免误判和提示注入。
-        if message.source_kind != "guided_reply":
+        if not is_bot_authored_message(message.original_message):
             return ""
 
         plain_text = message.processed_plain_text.strip()

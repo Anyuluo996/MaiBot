@@ -92,7 +92,10 @@ from src.maisaka.monitor.events import (
     emit_planner_snapshot,
 )
 from src.maisaka.memory.person_profile import build_person_profile_injection_messages
-from src.maisaka.context.planner_messages import build_planner_user_prefix_from_session_message
+from src.maisaka.context.planner_messages import (
+    build_planner_user_prefix_from_session_message,
+    is_bot_authored_message,
+)
 from src.maisaka.visual.mode_utils import resolve_enable_visual_planner
 
 if TYPE_CHECKING:
@@ -1215,12 +1218,11 @@ class MaisakaReasoningEngine:
         """根据真实消息构造对应的上下文消息。"""
 
         source_sequence = message.raw_message
-        visible_text = self._build_legacy_visible_text(message, source_sequence, source_kind=source_kind)
+        visible_text = self._build_legacy_visible_text(message, source_sequence)
         include_chat_id = self._runtime._is_focus_mode_active_for_current_chat()
         planner_prefix = build_planner_user_prefix_from_session_message(
             message,
             include_chat_id=include_chat_id,
-            is_self_message=source_kind == "guided_reply",
         )
         if contains_complex_message(source_sequence):
             return ComplexSessionMessage.from_session_message(
@@ -1316,10 +1318,9 @@ class MaisakaReasoningEngine:
                 message,
                 source_kind=source_kind,
             ),
-            build_visible_text=lambda message, source_kind: self._build_legacy_visible_text(
+            build_visible_text=lambda message, _source_kind: self._build_legacy_visible_text(
                 message,
                 message.raw_message,
-                source_kind=source_kind,
             ),
         )
 
@@ -1327,13 +1328,11 @@ class MaisakaReasoningEngine:
         self,
         message: SessionMessage,
         source_sequence: MessageSequence,
-        *,
-        source_kind: str = "user",
     ) -> str:
         return build_session_message_visible_text(
             message,
             source_sequence,
-            include_reply_components=source_kind != "guided_reply",
+            include_reply_components=not is_bot_authored_message(message),
         )
 
     def _insert_chat_history_message(self, message: LLMContextMessage) -> int:

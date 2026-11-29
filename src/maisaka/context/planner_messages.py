@@ -6,6 +6,7 @@ from typing import Optional, Sequence
 
 from src.chat.message_receive.message import SessionMessage
 from src.chat.message_receive.chat_manager import chat_manager
+from src.chat.utils.utils import is_bot_self
 from src.common.data_models.message_component_data_model import (
     MessageSequence,
     ReplyComponent,
@@ -91,6 +92,19 @@ def _format_quote_ids(quote_ids: Optional[Sequence[str]]) -> str:
     return ",".join(normalized_ids)
 
 
+def is_bot_authored_message(message: SessionMessage) -> bool:
+    """判断消息是否为麦麦自己的发言：发送者账号属于本实例 Bot 的普通聊天消息。
+
+    平台通知（表情回应、撤回等）不算发言：适配器可能把通知的发送者 ID 回填为本机账号，
+    操作者另有其人，不能据此当成麦麦说过的话。
+    """
+
+    if message.is_notify:
+        return False
+    user_info = message.message_info.user_info
+    return is_bot_self(message.platform, user_info.user_id)
+
+
 def extract_quote_ids_from_message_sequence(message_sequence: MessageSequence) -> list[str]:
     """从消息片段中提取引用目标 ID，供 prompt 元信息使用。"""
 
@@ -113,15 +127,13 @@ def build_planner_user_prefix_from_session_message(
     *,
     include_message_id: bool = True,
     include_chat_id: bool = False,
-    is_self_message: bool = False,
 ) -> str:
-    """根据真实会话消息构造规划器前缀。
+    """根据真实会话消息构造规划器前缀，发送者是麦麦自己时显式标注。
 
     Args:
         message: 原始会话消息。
         include_message_id: 是否输出 `msg_id` 段。
         include_chat_id: 是否输出 `chat_id` 段。
-        is_self_message: 是否显式标注这条消息是 bot 自己发送的。
 
     Returns:
         str: 规划器前缀字符串。
@@ -138,5 +150,5 @@ def build_planner_user_prefix_from_session_message(
         quote_ids=extract_quote_ids_from_message_sequence(message.raw_message),
         include_message_id=include_message_id and not message.is_notify and bool(message.message_id),
         include_chat_id=include_chat_id,
-        is_self_message=is_self_message,
+        is_self_message=is_bot_authored_message(message),
     )

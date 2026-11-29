@@ -5,8 +5,10 @@ import pytest
 
 from src.chat.message_receive.message import SessionMessage
 from src.chat.replyer.maisaka_generator_base import BaseMaisakaReplyGenerator
+from src.common.data_models.mai_message_data_model import MessageInfo, UserInfo
 from src.common.data_models.message_component_data_model import MessageSequence, TextComponent
 from src.llm_models.payload_content.context_item import ContextItemBuilder, RoleType, get_item_text
+from src.maisaka.context import planner_messages
 from src.maisaka.context.messages import (
     ComplexSessionMessage,
     ContentContextMessage,
@@ -20,6 +22,14 @@ from src.maisaka.context.messages import (
 )
 from src.maisaka.context.compaction import ContextSummaryMessage
 
+BOT_USER_ID = "bot"
+
+
+def _build_session_message(message_id: str, timestamp: datetime, user_id: str) -> SessionMessage:
+    message = SessionMessage(message_id=message_id, timestamp=timestamp, platform="test")
+    message.message_info = MessageInfo(user_info=UserInfo(user_id=user_id, user_nickname="测试"))
+    return message
+
 
 def _build_mixed_history() -> List[LLMContextMessage]:
     timestamp = datetime(2026, 10, 19, 12)
@@ -30,7 +40,7 @@ def _build_mixed_history() -> List[LLMContextMessage]:
         (ComplexSessionMessage, "user", "真实转发消息"),
     ]):
         sequence = MessageSequence([TextComponent(text)])
-        original = SessionMessage(message_id=str(index), timestamp=timestamp, platform="test")
+        original = _build_session_message(str(index), timestamp, BOT_USER_ID if source == "guided_reply" else "user")
         history.append(message_type(
             raw_message=sequence,
             visible_text=text,
@@ -74,7 +84,7 @@ def _build_mixed_history() -> List[LLMContextMessage]:
         (SessionBackedMessage, "平台通知：戳一戳、撤回、禁言、入群退群"),
         (ComplexSessionMessage, "未来平台的复杂通知"),
     ):
-        original = SessionMessage(message_id=f"notice-{len(history)}", timestamp=timestamp, platform="test")
+        original = _build_session_message(f"notice-{len(history)}", timestamp, "user")
         original.is_notify = True
         notification = message_type(
             original_message=original,
@@ -100,6 +110,7 @@ def test_common_filter_only_keeps_real_chat_messages() -> None:
 @pytest.mark.parametrize("retro", [False, True], ids=["normal", "retro"])
 @pytest.mark.parametrize("visual", [False, True], ids=["text", "visual"])
 def test_request_history_excludes_internal_messages(monkeypatch, retro: bool, visual: bool) -> None:
+    monkeypatch.setattr(planner_messages, "is_bot_self", lambda platform, user_id: user_id == BOT_USER_ID)
     generator = object.__new__(BaseMaisakaReplyGenerator)
     history = _build_mixed_history()
     if retro:

@@ -23,7 +23,10 @@ from src.maisaka.quote import decide_quote
 from src.maisaka.context.message_adapter import build_visible_text_from_sequence, parse_speaker_content
 from src.maisaka.context.message_id_alias import to_display_message_id
 from src.maisaka.context.messages import LLMContextMessage, SessionBackedMessage
-from src.maisaka.context.planner_messages import extract_quote_ids_from_message_sequence
+from src.maisaka.context.planner_messages import (
+    extract_quote_ids_from_message_sequence,
+    is_bot_authored_message,
+)
 from src.plugin_runtime.host.hook_dispatcher import HookAbortedError, build_hook_abort_tool_result
 from src.plugin_runtime.host.message_utils import PluginMessageUtils
 from src.plugin_runtime.host.reply_extensions import ReplyExtensionExecution, build_reply_extensions_schema, get_reply_extensions
@@ -423,7 +426,7 @@ def _find_recent_reply_to_target(
     for message in reversed(chat_history):
         if not isinstance(message, SessionBackedMessage):
             continue
-        if message.source_kind != "guided_reply":
+        if not is_bot_authored_message(message.original_message):
             continue
         quote_ids = extract_quote_ids_from_message_sequence(message.raw_message)
         if normalized_target_message_id not in quote_ids:
