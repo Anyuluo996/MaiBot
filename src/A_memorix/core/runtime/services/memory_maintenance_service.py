@@ -35,11 +35,27 @@ class MemoryMaintenanceService(KernelServiceBase):
             except Exception as exc:
                 logger.warning(f"memory_maintenance cycle 异常，将在下一周期重试: {exc}")
 
+    async def _prune_person_profile_snapshots(self) -> None:
+        """[fork-patch] 画像快照保留策略：每人保留最新 5 版，清理更旧版本。
+
+        上游提案中（快照无界累积治理）；此处为 fork 本地补丁，遵循 MODIFICATION_POLICY
+        本地例外条款，条件成熟后提交上游 MaiBot_branch。
+        """
+        assert self.metadata_store is not None
+        try:
+            deleted = self.metadata_store.prune_person_profile_snapshots(keep_latest=5)
+        except Exception as exc:  # noqa: BLE001 —— 维护步骤失败不阻断本轮生命周期维护
+            logger.warning(f"[fork-patch] 画像快照保留清理失败（跳过本轮）: {exc}")
+            return
+        if deleted:
+            logger.info(f"[fork-patch] 画像快照保留策略：清理旧版本 {deleted} 行（每人保留最新 5 版）")
+
     async def _run_memory_maintenance_cycle(self, *, interval_hours: float) -> None:
         del interval_hours
 
         await self._process_freeze_and_prune()
         await self._orphan_gc_phase()
+        await self._prune_person_profile_snapshots()
         self._last_maintenance_at = time.time()
         self._persist()
 

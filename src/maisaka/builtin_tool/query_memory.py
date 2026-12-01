@@ -54,11 +54,11 @@ def get_tool_spec(*, enabled: bool = True) -> ToolSpec:
                 },
                 "time_start": {
                     "type": "string",
-                    "description": "起始时间，仅接受YYYY/MM/DD或YYYY/MM/DD HH:mm。",
+                    "description": "起始时间，接受YYYY/MM/DD或YYYY-MM-DD（可带 HH:mm）。",
                 },
                 "time_end": {
                     "type": "string",
-                    "description": "结束时间，仅接受YYYY/MM/DD或YYYY/MM/DD HH:mm。",
+                    "description": "结束时间，接受YYYY/MM/DD或YYYY-MM-DD（可带 HH:mm）。",
                 },
                 "respect_filter": {
                     "type": "boolean",

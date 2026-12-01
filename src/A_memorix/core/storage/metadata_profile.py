@@ -123,6 +123,38 @@ class MetadataProfileMixin:
         cursor.execute(sql, tuple(params))
         return [str(row[0]) for row in cursor.fetchall() if row and row[0]]
 
+    def prune_person_profile_snapshots(self, *, keep_latest: int = 5, limit: int = 2000) -> int:
+        """[fork-patch] 画像快照保留策略：每人仅保留最新 keep_latest 个版本，删除更旧版本。
+
+        快照是派生数据（由证据重建），读取路径永远只取最新版（ORDER BY profile_version
+        DESC LIMIT 1），删除旧版本无信息损失。用于治理"每次刷新全量复制"导致的
+        无界膨胀（线上实测：185 人曾累积 44,451 行 / 313MB）。
+        """
+        if keep_latest < 1:
+            raise ValueError("keep_latest 必须 >= 1")
+        limit = max(0, int(limit))
+        if limit == 0:
+            return 0
+        cursor = self._conn.cursor()
+        cursor.execute(
+            """
+            DELETE FROM person_profile_snapshots
+            WHERE rowid IN (
+                SELECT ps.rowid FROM person_profile_snapshots AS ps
+                WHERE (
+                    SELECT COUNT(*) FROM person_profile_snapshots AS newer
+                    WHERE newer.person_id = ps.person_id
+                      AND newer.profile_version > ps.profile_version
+                ) >= ?
+                LIMIT ?
+            )
+            """,
+            (int(keep_latest), limit),
+        )
+        deleted = int(cursor.rowcount or 0)
+        self._conn.commit()
+        return deleted
+
     def get_latest_person_profile_snapshot(self, person_id: str) -> Optional[Dict[str, Any]]:
         """获取人物最新画像快照。"""
         if not person_id:
