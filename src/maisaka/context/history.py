@@ -64,7 +64,7 @@ def build_session_message_visible_text(
         if not include_reply_components and isinstance(component, ReplyComponent):
             continue
         visible_sequence.components.append(component)
-    return build_visible_text_from_sequence(visible_sequence).strip()
+    return build_visible_text_from_sequence(visible_sequence, platform=message.platform).strip()
 
 
 def drop_leading_orphan_tool_results(

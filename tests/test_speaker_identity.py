@@ -22,7 +22,9 @@ from src.common.data_models.message_component_data_model import (
 )
 from src.config.config import global_config
 from src.maisaka.builtin_tool import reply
-from src.maisaka.context import planner_messages
+from src.maisaka.context import message_adapter, planner_messages
+from src.maisaka.context.history import build_session_message_visible_text
+from src.maisaka.context.message_adapter import render_at_component_text
 from src.maisaka.context.messages import SessionBackedMessage
 from src.maisaka.reasoning_engine import MaisakaReasoningEngine
 from src.maisaka.scenes import prompting as scene_prompting
@@ -44,6 +46,7 @@ def bot_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(planner_messages, "is_bot_self", _is_bot_account)
     monkeypatch.setattr(reply_prompt, "is_bot_self", _is_bot_account)
+    monkeypatch.setattr(message_adapter, "is_bot_self", _is_bot_account)
 
 
 def make_message(
@@ -294,3 +297,43 @@ def test_find_recent_reply_to_target_accepts_plugin_send() -> None:
     sent.visible_text = f"[{BOT_NAME}]在"
 
     assert reply._find_recent_reply_to_target([sent], "a") == "在"
+
+
+def test_at_targeting_bot_renders_self_label_instead_of_cardname() -> None:
+    """被@目标的群名片与 bot 昵称不一致时不标注会被当成第三方群友。"""
+
+    message = make_message("u1", "Ｃ.幻化為風", cardname="狒·帝", components=[
+        AtComponent(BOT_ID, target_user_cardname="叠姐米孝子混血"),
+        TextComponent(" 多来点蔚蓝档案的图"),
+    ])
+
+    visible_text = build_session_message_visible_text(message)
+
+    assert "叠姐米孝子混血" not in visible_text
+    assert f"@{BOT_NAME}(你) 多来点蔚蓝档案的图" in visible_text
+
+
+def test_reply_line_marks_at_targeting_bot_as_self() -> None:
+    generator = object.__new__(BaseMaisakaReplyGenerator)
+    message = history_message(make_message("u1", "Ｃ.幻化為風", cardname="狒·帝", components=[
+        AtComponent(BOT_ID, target_user_cardname="叠姐米孝子混血"),
+        TextComponent(" 多来点蔚蓝档案的图"),
+    ]))
+
+    line = generator._render_reply_history_line(message, {})
+
+    assert f"狒·帝说：@{BOT_NAME}(你) 多来点蔚蓝档案的图" in line
+    assert "叠姐米孝子混血" not in line
+
+
+def test_at_targeting_other_user_keeps_display_name() -> None:
+    component = AtComponent("u1", target_user_cardname="路人")
+
+    assert render_at_component_text(component, platform="qq") == "@路人"
+    assert render_at_component_text(component) == "@路人"
+
+
+def test_at_targeting_bot_without_platform_keeps_cardname() -> None:
+    component = AtComponent(BOT_ID, target_user_cardname="叠姐米孝子混血")
+
+    assert render_at_component_text(component) == "@叠姐米孝子混血"

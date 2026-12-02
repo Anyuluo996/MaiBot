@@ -45,7 +45,7 @@ def build_monitor_message_content(
                 for component in message.raw_message.components
                 if not isinstance(component, (EmojiComponent, ImageComponent, ReplyComponent))
             ])
-            body_text = build_visible_text_from_sequence(body_sequence).strip()
+            body_text = build_visible_text_from_sequence(body_sequence, platform=message.platform).strip()
             if body_text or has_media:
                 return body_text
         except Exception as exc:
@@ -62,7 +62,7 @@ def build_monitor_message_content(
         from src.maisaka.context.message_adapter import build_visible_text_from_sequence
 
         refresh_visual_components(message)
-        return build_visible_text_from_sequence(message.raw_message).strip()
+        return build_visible_text_from_sequence(message.raw_message, platform=message.platform).strip()
     except Exception as exc:
         logger.debug(
             f"{log_prefix} 构造监控消息可见文本失败: "

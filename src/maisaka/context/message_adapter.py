@@ -6,6 +6,7 @@ from typing import Optional
 
 import re
 
+from src.chat.utils.utils import is_bot_self
 from src.common.data_models.message_component_data_model import (
     AtComponent,
     EmojiComponent,
@@ -16,7 +17,9 @@ from src.common.data_models.message_component_data_model import (
     TextComponent,
     VoiceComponent,
 )
+from src.config.config import global_config
 from src.maisaka.context.message_id_alias import to_display_message_id
+from src.maisaka.scenes.prompting import localized_text
 
 SPEAKER_PREFIX_PATTERN = re.compile(
     r"^(?:(?P<timestamp>\d{2}:\d{2}:\d{2}))?(?:\[msg_id:(?P<message_id>[^\]]+)\])?\[(?P<speaker>[^\]]+)\](?P<content>.*)$",
@@ -52,9 +55,31 @@ def clone_message_sequence(message_sequence: MessageSequence) -> MessageSequence
     return MessageSequence([deepcopy(component) for component in message_sequence.components])
 
 
-def _render_at_component_text(component: AtComponent) -> str:
-    """将 AtComponent 渲染为文本。"""
+def self_speaker_label(bot_name: str) -> str:
+    """自身发言的说话人标记，与回复模板「标注 {bot_name}(你) 的发言是你自己的发言」一致。"""
 
+    return localized_text(
+        {
+            "zh-CN": f"{bot_name}(你)",
+            "en-US": f"{bot_name}(you)",
+            "ja-JP": f"{bot_name}(あなた)",
+            "ru-RU": f"{bot_name}(вы)",
+            "fr-FR": f"{bot_name}(vous)",
+        }
+    )
+
+
+def render_at_component_text(component: AtComponent, platform: Optional[str] = None) -> str:
+    """将 AtComponent 渲染为文本；@ 指向自身时按「{bot_name}(你)」惯例标注。
+
+    被@目标的群名片与 bot 昵称不一致时（如群名片「叠姐米孝子混血」、昵称「岸宝」），
+    不标注会被模型当成第三方群友。
+    """
+
+    if platform and is_bot_self(platform, component.target_user_id):
+        bot_nickname = global_config.bot.nickname.strip()
+        if bot_nickname:
+            return f"@{self_speaker_label(bot_nickname)}".strip()
     target_name = component.target_user_cardname or component.target_user_nickname or component.target_user_id
     return f"@{target_name}".strip()
 
@@ -68,7 +93,7 @@ def _render_voice_component_text(component: VoiceComponent) -> str:
     return "[语音消息]"
 
 
-def build_visible_text_from_sequence(message_sequence: MessageSequence) -> str:
+def build_visible_text_from_sequence(message_sequence: MessageSequence, *, platform: Optional[str] = None) -> str:
     """从消息片段序列提取可见文本。"""
 
     parts: list[str] = []
@@ -119,7 +144,7 @@ def build_visible_text_from_sequence(message_sequence: MessageSequence) -> str:
             continue
 
         if isinstance(component, AtComponent):
-            append_visible_part(_render_at_component_text(component))
+            append_visible_part(render_at_component_text(component, platform))
             continue
 
         if isinstance(component, ReplyComponent):

@@ -43,6 +43,7 @@ from src.llm_models.payload_content.context_item import (
     get_response_tool_calls,
 )
 from src.llm_models.payload_content.tool_option import ToolCall
+from src.maisaka.context.message_adapter import render_at_component_text
 from src.maisaka.visual.emoji_image_cache import emoji_image_cache
 from src.maisaka.visual.deferred_images import append_context_image
 
@@ -194,17 +195,10 @@ def _append_reply_component(builder: ContextItemBuilder, component: ReplyCompone
     return False
 
 
-def _render_at_component_text(component: AtComponent) -> str:
-    """灏?AtComponent 娓叉煋涓烘枃鏈舰寮忋€?"""
-
-    target_name = component.target_user_cardname or component.target_user_nickname or component.target_user_id
-    return f"@{target_name}".strip()
-
-
 def _append_at_component(builder: ContextItemBuilder, component: AtComponent) -> bool:
-    """灏?@ 缁勪欢杞崲涓烘枃鏈苟鍐欏叆 LLM 娑堟伅銆?"""
+    """将 @ 组件转换为文本并写入 LLM 消息。"""
 
-    rendered_text = _render_at_component_text(component)
+    rendered_text = render_at_component_text(component)
     if not rendered_text:
         return False
 
@@ -375,7 +369,7 @@ def _render_component_for_prompt(component: StandardMessageComponents) -> str:
         return component.to_plain_text()
 
     if isinstance(component, AtComponent):
-        return _render_at_component_text(component)
+        return render_at_component_text(component)
 
     if isinstance(component, ReplyComponent):
         return ""

@@ -44,6 +44,7 @@ from src.maisaka.context.message_adapter import (
     build_visible_text_from_sequence,
     format_speaker_content,
     parse_speaker_content,
+    self_speaker_label,
 )
 from src.maisaka.context.messages import (
     IMAGE_QUALITY_MAX_SIDE,
@@ -69,20 +70,6 @@ MAI_REPLIER_ATTACHMENT_HINTS = {
     "en-US": ("Images sent with this reply: {count}", "This reply will be sent with a sticker", "This reply will be sent as audio"),
     "ja-JP": ("この返信には画像が{count}枚添付されます", "この返信にはスタンプが添付されます", "この返信は音声で送信されます"),
 }
-
-
-def self_speaker_label(bot_name: str) -> str:
-    """自身发言的说话人标记，与回复模板「标注 {bot_name}(你) 的发言是你自己的发言」一致。"""
-
-    return localized_text(
-        {
-            "zh-CN": f"{bot_name}(你)",
-            "en-US": f"{bot_name}(you)",
-            "ja-JP": f"{bot_name}(あなた)",
-            "ru-RU": f"{bot_name}(вы)",
-            "fr-FR": f"{bot_name}(vous)",
-        }
-    )
 
 
 def other_speaker_label(name: str, bot_name: str, *, is_group: bool) -> str:
