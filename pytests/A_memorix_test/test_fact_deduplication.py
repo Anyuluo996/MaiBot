@@ -377,6 +377,58 @@ async def test_malformed_candidate_reference_is_rejected(store, monkeypatch, tar
 
 
 @pytest.mark.asyncio
+async def test_validation_failure_retries_once_and_uses_second_response(store, monkeypatch):
+    paragraph, claim_id = await seed(store)
+    calls = []
+
+    async def generate(request):
+        calls.append(json.loads(request.prompt[request.prompt.index("{") :]))
+        target = "f1.99" if len(calls) == 1 else calls[0]["candidates"]["f1"][0]["id"]
+        return SimpleNamespace(
+            success=True,
+            completion=SimpleNamespace(
+                response=json.dumps(
+                    {"decisions": [{"fact_id": "f1", "action": "reuse", "target_id": target}],
+                     "relation_support": {}}
+                )
+            ),
+        )
+
+    monkeypatch.setattr(llm_service, "generate", generate)
+    plan = await coordinator(store).plan(
+        scope_type="person", scope_id="qq:1", facts=[{"fact_id": "f1", "text": "甲偏爱喝绿茶。"}], source=source(2)
+    )
+    assert len(calls) == 2
+    assert plan["decisions"][0]["action"] == "reuse"
+    assert FactDeduplicator(store).commit(plan) == [claim_id]
+
+
+@pytest.mark.asyncio
+async def test_validation_failure_raises_after_single_retry(store, monkeypatch):
+    await seed(store)
+    calls = []
+
+    async def generate(request):
+        calls.append(1)
+        return SimpleNamespace(
+            success=True,
+            completion=SimpleNamespace(
+                response=json.dumps(
+                    {"decisions": [{"fact_id": "f1", "action": "reuse", "target_id": "f1.99"}],
+                     "relation_support": {}}
+                )
+            ),
+        )
+
+    monkeypatch.setattr(llm_service, "generate", generate)
+    with pytest.raises(ValueError, match="候选"):
+        await coordinator(store).plan(
+            scope_type="person", scope_id="qq:1", facts=[{"fact_id": "f1", "text": "甲偏爱喝绿茶。"}], source=source(2)
+        )
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
 async def test_summary_partial_filter_and_checkpoint_recovery(store, monkeypatch):
     await seed(store, scope_type="chat", scope_id="chat-a")
     model(

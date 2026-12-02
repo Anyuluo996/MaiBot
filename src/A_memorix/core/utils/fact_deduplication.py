@@ -3,11 +3,12 @@
 from contextlib import asynccontextmanager
 from difflib import SequenceMatcher
 from itertools import zip_longest
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Sequence, Tuple
 from weakref import WeakValueDictionary
 
 import asyncio
 import json
+import logging
 import re
 import threading
 import time
@@ -17,6 +18,8 @@ from src.common.prompt_i18n import load_prompt
 from src.services import llm_service
 
 from .hash import compute_hash
+
+logger = logging.getLogger("A_Memorix.FactDeduplication")
 
 _LOCKS: WeakValueDictionary = WeakValueDictionary()
 _LOCK_GUARD = threading.Lock()
@@ -202,6 +205,166 @@ class FactDeduplicator:
                 )
         return result
 
+    async def _model_decisions(
+        self,
+        *,
+        scope_type: str,
+        scope_id: str,
+        batch: List[Dict[str, Any]],
+        candidates: Dict[str, List[Dict[str, Any]]],
+        local_ids: Dict[str, Dict[str, str]],
+        fixed: Dict[str, Dict[str, Any]],
+        relations: Sequence[Dict[str, str]],
+        source: Dict[str, Any],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]]]:
+        """单批次模型判定；引用或结构不合法时抛 ValueError，完整响应记入日志供排查。"""
+        temporal_keys = {"observed_at", "event_time_start", "event_time_end", "valid_from", "valid_to"}
+        # 模型只需要文本、时间和本批次短引用；完整来源和存储 ID 留在程序内。
+        # 候选编号带所属事实的前缀且只在本事实的候选列表内有效，模型引用其他
+        # 事实的候选编号或自行拼接的 id 都无法通过校验。
+        model_candidates = {
+            fact_id: [
+                {
+                    "id": local_ids[fact_id][row["id"]],
+                    "text": row["text"],
+                    **{key: row[key] for key in temporal_keys if row.get(key) is not None},
+                    "observations": [
+                        {
+                            key: value
+                            for key, value in observation.items()
+                            if key in temporal_keys and value is not None
+                        }
+                        for observation in row.get("observations", [])
+                    ],
+                }
+                for row in rows
+            ]
+            for fact_id, rows in candidates.items()
+        }
+        response = await llm_service.generate(
+            llm_service.LLMServiceRequest(
+                task_name=self.task_name,
+                request_type="A_Memorix.FactDeduplication",
+                prompt=load_prompt(
+                    "a_memorix_fact_deduplication",
+                    payload=json.dumps(
+                        {
+                            "facts": [{"fact_id": row["fact_id"], "text": row["text"]} for row in batch],
+                            "candidates": model_candidates,
+                            "source": {
+                                key: value
+                                for key, value in source.items()
+                                if key in temporal_keys and value is not None
+                            },
+                            "fixed": [
+                                {
+                                    "fact_id": row["fact_id"],
+                                    "action": row["action"],
+                                    **(
+                                        {"target_id": local_ids[row["fact_id"]][row["target"]["id"]]}
+                                        if "target" in row
+                                        else {}
+                                    ),
+                                }
+                                for row in fixed.values()
+                            ],
+                            "relations": list(relations),
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+                temperature=0.0,
+            )
+        )
+        if not response.success:
+            raise RuntimeError(f"事实去重模型调用失败: {response.error}")
+        raw = str(response.completion.response).strip()
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+        try:
+            data = json.loads(raw)
+            decisions, support = self._validated_decisions(
+                data,
+                scope_type=scope_type,
+                scope_id=scope_id,
+                batch=batch,
+                candidates=candidates,
+                local_ids=local_ids,
+                fixed=fixed,
+                relations=relations,
+            )
+        except ValueError as exc:
+            logger.warning(f"事实去重响应校验失败: {exc} | 响应={raw[:2000]!r}")
+            raise
+        return decisions, support
+
+    def _validated_decisions(
+        self,
+        data: Dict[str, Any],
+        *,
+        scope_type: str,
+        scope_id: str,
+        batch: List[Dict[str, Any]],
+        candidates: Dict[str, List[Dict[str, Any]]],
+        local_ids: Dict[str, Dict[str, str]],
+        fixed: Dict[str, Dict[str, Any]],
+        relations: Sequence[Dict[str, str]],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, List[str]]]:
+        output = data.get("decisions")
+        if not isinstance(output, list) or len(output) != len(batch):
+            raise ValueError("去重响应必须逐条覆盖当前批次")
+        by_id = {row["fact_id"]: row for row in output}
+        if set(by_id) != {item["fact_id"] for item in batch}:
+            raise ValueError("去重响应包含无效或重复的事实 ID")
+        decisions: List[Dict[str, Any]] = []
+        for fact in batch:
+            fact_id = fact["fact_id"]
+            row = by_id[fact_id]
+            action = row.get("action")
+            if action not in {"keep", "reuse", "possible_duplicate"}:
+                raise ValueError("无效去重决定")
+            allowed = {local_ids[fact_id][item["id"]]: item for item in candidates[fact_id]}
+            if fact_id in fixed:
+                decisions.append(fixed[fact_id])
+            elif action == "reuse":
+                if row.get("target_id") not in allowed:
+                    raise ValueError(
+                        f"去重目标不属于当前候选: scope={scope_type}:{scope_id} fact_id={fact_id} "
+                        f"target_id={row.get('target_id')!r} allowed_ids={list(allowed)!r}"
+                    )
+                decisions.append({"fact_id": fact_id, "action": action, "target": allowed[row["target_id"]]})
+            else:
+                possible = row.get("candidate_ids", [])
+                if (
+                    not isinstance(possible, list)
+                    or any(token not in allowed for token in possible)
+                    or (action == "possible_duplicate" and not possible)
+                ):
+                    raise ValueError(
+                        f"疑似重复候选无效: scope={scope_type}:{scope_id} fact_id={fact_id} "
+                        f"candidate_ids={possible!r} allowed_ids={list(allowed)!r}"
+                    )
+                decisions.append(
+                    {
+                        "fact_id": fact_id,
+                        "action": action,
+                        "candidate_ids": [allowed[token]["id"] for token in possible],
+                    }
+                )
+        relation_support = data.get("relation_support", {})
+        if not isinstance(relation_support, dict):
+            raise ValueError("关系支持信息必须是对象")
+        support: Dict[str, List[str]] = {}
+        for key, values in relation_support.items():
+            if (
+                key not in {str(index) for index in range(len(relations))}
+                or not isinstance(values, list)
+                or any(value not in by_id for value in values)
+            ):
+                raise ValueError("关系支持信息引用了输入以外的内容")
+            support.setdefault(key, []).extend(values)
+        return decisions, support
+
     async def plan(
         self,
         *,
@@ -287,121 +450,31 @@ class FactDeduplicator:
             if not needs_model:
                 decisions.extend(fixed[item["fact_id"]] for item in batch)
                 continue
-            # 模型只需要文本、时间和本批次短引用；完整来源和存储 ID 留在程序内。
-            # 候选编号带所属事实的前缀且只在本事实的候选列表内有效，模型引用其他
-            # 事实的候选编号或自行拼接的 id 都无法通过校验。
             local_ids: Dict[str, Dict[str, str]] = {
                 fact_id: {row["id"]: f"{fact_id}.{index}" for index, row in enumerate(rows, start=1)}
                 for fact_id, rows in candidates.items()
             }
-            temporal_keys = {"observed_at", "event_time_start", "event_time_end", "valid_from", "valid_to"}
-            model_candidates = {
-                fact_id: [
-                    {
-                        "id": local_ids[fact_id][row["id"]],
-                        "text": row["text"],
-                        **{key: row[key] for key in temporal_keys if row.get(key) is not None},
-                        "observations": [
-                            {
-                                key: value
-                                for key, value in observation.items()
-                                if key in temporal_keys and value is not None
-                            }
-                            for observation in row.get("observations", [])
-                        ],
-                    }
-                    for row in rows
-                ]
-                for fact_id, rows in candidates.items()
-            }
-            response = await llm_service.generate(
-                llm_service.LLMServiceRequest(
-                    task_name=self.task_name,
-                    request_type="A_Memorix.FactDeduplication",
-                    prompt=load_prompt(
-                        "a_memorix_fact_deduplication",
-                        payload=json.dumps(
-                            {
-                                "facts": [{"fact_id": row["fact_id"], "text": row["text"]} for row in batch],
-                                "candidates": model_candidates,
-                                "source": {
-                                    key: value
-                                    for key, value in source.items()
-                                    if key in temporal_keys and value is not None
-                                },
-                                "fixed": [
-                                    {
-                                        "fact_id": row["fact_id"],
-                                        "action": row["action"],
-                                        **({"target_id": local_ids[row["fact_id"]][row["target"]["id"]]} if "target" in row else {}),
-                                    }
-                                    for row in fixed.values()
-                                ],
-                                "relations": list(relations),
-                            },
-                            ensure_ascii=False,
-                        ),
-                    ),
-                    temperature=0.0,
-                )
-            )
-            if not response.success:
-                raise RuntimeError(f"事实去重模型调用失败: {response.error}")
-            raw = str(response.completion.response).strip()
-            if raw.startswith("```"):
-                raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
-            data = json.loads(raw)
-            output = data.get("decisions")
-            if not isinstance(output, list) or len(output) != len(batch):
-                raise ValueError("去重响应必须逐条覆盖当前批次")
-            by_id = {row["fact_id"]: row for row in output}
-            if set(by_id) != {item["fact_id"] for item in batch}:
-                raise ValueError("去重响应包含无效或重复的事实 ID")
-            for fact in batch:
-                fact_id = fact["fact_id"]
-                row = by_id[fact_id]
-                action = row.get("action")
-                if action not in {"keep", "reuse", "possible_duplicate"}:
-                    raise ValueError("无效去重决定")
-                allowed = {local_ids[fact_id][item["id"]]: item for item in candidates[fact_id]}
-                if fact_id in fixed:
-                    decisions.append(fixed[fact_id])
-                elif action == "reuse":
-                    if row.get("target_id") not in allowed:
-                        raise ValueError(
-                            f"去重目标不属于当前候选: scope={scope_type}:{scope_id} fact_id={fact_id} "
-                            f"target_id={row.get('target_id')!r} allowed_ids={list(allowed)!r}"
-                        )
-                    decisions.append({"fact_id": fact_id, "action": action, "target": allowed[row["target_id"]]})
-                else:
-                    possible = row.get("candidate_ids", [])
-                    if (
-                        not isinstance(possible, list)
-                        or any(token not in allowed for token in possible)
-                        or (action == "possible_duplicate" and not possible)
-                    ):
-                        raise ValueError(
-                            f"疑似重复候选无效: scope={scope_type}:{scope_id} fact_id={fact_id} "
-                            f"candidate_ids={possible!r} allowed_ids={list(allowed)!r}"
-                        )
-                    decisions.append(
-                        {
-                            "fact_id": fact_id,
-                            "action": action,
-                            "candidate_ids": [allowed[token]["id"] for token in possible],
-                        }
+            # 校验失败多为一次性引用错误：换单模型同轮重试一次，仍败照抛，不降级任何决定。
+            for attempt in range(2):
+                try:
+                    batch_decisions, batch_support = await self._model_decisions(
+                        scope_type=scope_type,
+                        scope_id=scope_id,
+                        batch=batch,
+                        candidates=candidates,
+                        local_ids=local_ids,
+                        fixed=fixed,
+                        relations=relations,
+                        source=source,
                     )
-            relation_support = data.get("relation_support", {})
-            if not isinstance(relation_support, dict):
-                raise ValueError("关系支持信息必须是对象")
-            for key, values in relation_support.items():
-                if (
-                    key not in {str(index) for index in range(len(relations))}
-                    or not isinstance(values, list)
-                    or any(value not in by_id for value in values)
-                ):
-                    raise ValueError("关系支持信息引用了输入以外的内容")
-                support.setdefault(key, []).extend(values)
+                except ValueError:
+                    if attempt == 0:
+                        continue
+                    raise
+                decisions.extend(batch_decisions)
+                for key, values in batch_support.items():
+                    support.setdefault(key, []).extend(values)
+                break
         return {
             "scope_type": scope_type,
             "scope_id": scope_id,
