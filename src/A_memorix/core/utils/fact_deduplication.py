@@ -266,33 +266,39 @@ class FactDeduplicator:
                     ).ratio(),
                     reverse=True,
                 )
-                # 精确命中优先，其余名额由向量、关键词和同批输入轮流使用。
+                # 精确命中优先，其余名额由向量和关键词轮流使用。
                 # 向量候选不能追加在已满的关键词列表后，否则截断时整路召回都会丢失。
-                found = ([exact] if exact is not None else []) + [
-                    row for group in zip_longest(vector_candidates, found, inputs) for row in group if row is not None
+                store_rows = ([exact] if exact is not None else []) + [
+                    row for group in zip_longest(vector_candidates, found) for row in group if row is not None
                 ]
-                found = self._compatible_candidates(scope_type, fact, found)
-                unique = {row["id"]: row for row in found}
-                candidates[fact["fact_id"]] = list(unique.values())[:8]
-                if not candidates[fact["fact_id"]]:
+                # 同批和之前批次的输入事实不占存储候选名额：它们是模型能直接核对原文的
+                # 合并目标，被截断挤出会让有效的等价判断没有可引用的 id。
+                rows = list(
+                    {
+                        row["id"]: row
+                        for row in self._compatible_candidates(scope_type, fact, store_rows)
+                    }.values()
+                )[:8]
+                rows += self._compatible_candidates(scope_type, fact, inputs)
+                candidates[fact["fact_id"]] = rows
+                if not rows:
                     fixed[fact["fact_id"]] = {"fact_id": fact["fact_id"], "action": "keep"}
             needs_model = any(item["fact_id"] not in fixed for item in batch) or bool(relations)
             if not needs_model:
                 decisions.extend(fixed[item["fact_id"]] for item in batch)
                 continue
             # 模型只需要文本、时间和本批次短引用；完整来源和存储 ID 留在程序内。
-            # 多条事实共享候选时保持短引用一致，避免重复发送证据消息集合和哈希。
-            aliases: Dict[str, str] = {}
-            for rows in candidates.values():
-                for row in rows:
-                    aliases.setdefault(
-                        row["id"], row["id"] if row["id"].startswith("input:") else f"c{len(aliases) + 1}"
-                    )
+            # 候选编号带所属事实的前缀且只在本事实的候选列表内有效，模型引用其他
+            # 事实的候选编号或自行拼接的 id 都无法通过校验。
+            local_ids: Dict[str, Dict[str, str]] = {
+                fact_id: {row["id"]: f"{fact_id}.{index}" for index, row in enumerate(rows, start=1)}
+                for fact_id, rows in candidates.items()
+            }
             temporal_keys = {"observed_at", "event_time_start", "event_time_end", "valid_from", "valid_to"}
             model_candidates = {
                 fact_id: [
                     {
-                        "id": aliases[row["id"]],
+                        "id": local_ids[fact_id][row["id"]],
                         "text": row["text"],
                         **{key: row[key] for key in temporal_keys if row.get(key) is not None},
                         "observations": [
@@ -327,7 +333,7 @@ class FactDeduplicator:
                                     {
                                         "fact_id": row["fact_id"],
                                         "action": row["action"],
-                                        **({"target_id": aliases[row["target"]["id"]]} if "target" in row else {}),
+                                        **({"target_id": local_ids[row["fact_id"]][row["target"]["id"]]} if "target" in row else {}),
                                     }
                                     for row in fixed.values()
                                 ],
@@ -357,7 +363,7 @@ class FactDeduplicator:
                 action = row.get("action")
                 if action not in {"keep", "reuse", "possible_duplicate"}:
                     raise ValueError("无效去重决定")
-                allowed = {aliases[item["id"]]: item for item in candidates[fact_id]}
+                allowed = {local_ids[fact_id][item["id"]]: item for item in candidates[fact_id]}
                 if fact_id in fixed:
                     decisions.append(fixed[fact_id])
                 elif action == "reuse":

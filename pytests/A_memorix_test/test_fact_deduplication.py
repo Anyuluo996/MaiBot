@@ -287,7 +287,16 @@ async def test_batch_limits_and_input_dedup(store, monkeypatch):
     assert len(plan["decisions"]) == 19
     assert len(calls) == 3
     assert all(len(call["facts"]) <= 8 for call in calls)
-    assert all(len(rows) <= 8 for call in calls for rows in call["candidates"].values())
+    for batch_index, call in enumerate(calls):
+        for position, fact in enumerate(call["facts"]):
+            rows = call["candidates"][fact["fact_id"]]
+            texts = [row["text"] for row in rows]
+            # 存储候选最多 8 条；最近 8 条输入事实不占名额，逐条在场且不重复。
+            assert len(rows) <= 16
+            global_index = batch_index * 8 + position
+            window = [row["text"] for row in facts[global_index - 8 : global_index]]
+            assert all(text in texts for text in window)
+            assert len(texts) == len(set(texts))
 
 
 @pytest.mark.asyncio
@@ -306,8 +315,10 @@ async def test_historical_candidates_do_not_crowd_out_same_batch_duplicate(store
 
     def decide(fact, candidates):
         if fact["fact_id"] == "f2":
-            assert any(row["id"] == "input:f1" for row in candidates)
-            return {"fact_id": "f2", "action": "reuse", "target_id": "input:f1"}
+            assert any(row["text"] == "甲喜欢绿茶。" for row in candidates)
+            target = next(row["id"] for row in candidates if row["text"] == "甲喜欢绿茶。")
+            assert target.startswith("f2.")
+            return {"fact_id": "f2", "action": "reuse", "target_id": target}
         return {"fact_id": "f1", "action": "keep"}
 
     model(monkeypatch, decide)
@@ -337,6 +348,32 @@ async def test_invalid_model_target_does_not_write(store, monkeypatch):
             scope_type="person", scope_id="qq:1", facts=[{"fact_id": "f1", "text": "甲偏爱喝绿茶。"}], source=source(2)
         )
     assert len(store.query("SELECT * FROM fact_claims")) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "target_id", ["f1.1", "f2", "input:f2", "input:f2.1", "input:f1.1", "c1"]
+)
+async def test_malformed_candidate_reference_is_rejected(store, monkeypatch, target_id):
+    """跨组编号、裸 fact_id、自拼前缀和旧式全局别名都必须在校验处立即失败。"""
+
+    def decide(fact, candidates):
+        if fact["fact_id"] == "f2":
+            return {"fact_id": "f2", "action": "reuse", "target_id": target_id}
+        return {"fact_id": "f1", "action": "keep"}
+
+    model(monkeypatch, decide)
+    with pytest.raises(ValueError, match="候选"):
+        await coordinator(store).plan(
+            scope_type="person",
+            scope_id="qq:1",
+            source=source(),
+            facts=[
+                {"fact_id": "f1", "text": "甲喜欢绿茶。"},
+                {"fact_id": "f2", "text": "甲偏爱喝绿茶。"},
+            ],
+        )
+    assert len(store.query("SELECT * FROM fact_claims")) == 0
 
 
 @pytest.mark.asyncio
