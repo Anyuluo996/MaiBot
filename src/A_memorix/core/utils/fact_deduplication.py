@@ -109,7 +109,7 @@ class FactDeduplicator:
     def _candidates(
         self, scope_type: str, scope_id: str, text: str, paragraph_ids: Sequence[str]
     ) -> List[Dict[str, Any]]:
-        """先按账本精确命中，再做有上限的关键词召回；不向模型发送整段历史。"""
+        """先按账本精确命中，再做有上限的关键词召回并按文本相似度排序；不向模型发送整段历史。"""
         now = time.time()
         rows = self.store.query(
             "SELECT * FROM fact_claims WHERE scope_type=? AND scope_id=? AND status='active' AND stability<>'uncertain' "
@@ -122,10 +122,12 @@ class FactDeduplicator:
             terms = list(dict.fromkeys(words))[:8]
             if terms:
                 conditions = " OR ".join("value_text LIKE ?" for _ in terms)
+                # 召回面放宽到 24：updated_at 最新的 8 条常挤掉更相似但更早的候选，
+                # 相似度排序在 Python 侧进行，先要在这里召回得到。
                 rows += self.store.query(
                     "SELECT * FROM fact_claims WHERE scope_type=? AND scope_id=? AND status='active' AND stability<>'uncertain' "
                     f"AND (valid_from IS NULL OR valid_from<=?) AND (valid_to IS NULL OR valid_to>?) "
-                    f"AND ({conditions}) ORDER BY updated_at DESC LIMIT 8",
+                    f"AND ({conditions}) ORDER BY updated_at DESC LIMIT 24",
                     (scope_type, scope_id, now, now, *[f"%{term}%" for term in terms]),
                 )
         result: Dict[str, Dict[str, Any]] = {}
@@ -150,7 +152,14 @@ class FactDeduplicator:
                     "person_ids": self._claim_people(evidence, paragraph),
                     "observations": [item["metadata"] for item in evidence if item["evidence_type"] == "source"][:2],
                 }
-        return list(result.values())[:8]
+        # 关键词召回按 updated_at 排序，常混入与事实弱相关的近期内容；按文本相似度
+        # 排序后交由 plan() 截断，编号列表越短，模型引用错编号的概率越低。
+        candidates = list(result.values())
+        candidates.sort(
+            key=lambda row: SequenceMatcher(None, normalized_fact(text), normalized_fact(row["text"])).ratio(),
+            reverse=True,
+        )
+        return candidates
 
     def _paragraph_candidates(self, ids: Sequence[str], scope_type: str, scope_id: str) -> List[Dict[str, Any]]:
         result = []
@@ -436,12 +445,14 @@ class FactDeduplicator:
                 ]
                 # 同批和之前批次的输入事实不占存储候选名额：它们是模型能直接核对原文的
                 # 合并目标，被截断挤出会让有效的等价判断没有可引用的 id。
+                # 存储候选截断到 6 条：候选列表过长时 flash 模型会编造末位+1 的编号或
+                # 串引其他事实的列表，相似度排序保证截断优先保留可核对的候选。
                 rows = list(
                     {
                         row["id"]: row
                         for row in self._compatible_candidates(scope_type, fact, store_rows)
                     }.values()
-                )[:8]
+                )[:6]
                 rows += self._compatible_candidates(scope_type, fact, inputs)
                 candidates[fact["fact_id"]] = rows
                 if not rows:

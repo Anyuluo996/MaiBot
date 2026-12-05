@@ -933,6 +933,11 @@ class ImageMemoryWritebackService:
             except Exception as exc:
                 success = False
                 error = str(exc)
+            if not success:
+                # 失败只写补偿账本会在观测上完全静默，账本重试烧掉的每次调用都要可见。
+                logger.warning(
+                    f"图片描述补偿摘要导入失败: chat_id={chat_id} external_id={external_id} detail={error}"
+                )
             for item in items:
                 await memory_service.image_memory(
                     action="complete_description_compensation",

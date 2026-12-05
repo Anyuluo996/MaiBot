@@ -291,12 +291,53 @@ async def test_batch_limits_and_input_dedup(store, monkeypatch):
         for position, fact in enumerate(call["facts"]):
             rows = call["candidates"][fact["fact_id"]]
             texts = [row["text"] for row in rows]
-            # 存储候选最多 8 条；最近 8 条输入事实不占名额，逐条在场且不重复。
-            assert len(rows) <= 16
+            # 存储候选最多 6 条；最近 8 条输入事实不占名额，逐条在场且不重复。
+            assert len(rows) <= 14
             global_index = batch_index * 8 + position
             window = [row["text"] for row in facts[global_index - 8 : global_index]]
             assert all(text in texts for text in window)
             assert len(texts) == len(set(texts))
+
+
+def seed_claims(store, texts):
+    for index, text in enumerate(texts):
+        paragraph = store.add_paragraph(content=text, source="person_fact:qq:1")
+        store.upsert_fact_claim(
+            scope_type="person",
+            scope_id="qq:1",
+            fact_key=str(index),
+            value_text=text,
+            evidence_type="paragraph",
+            evidence_id=paragraph,
+        )
+
+
+@pytest.mark.asyncio
+async def test_keyword_candidates_rank_by_similarity_beyond_recent_window(store):
+    """updated_at 最旧的相似候选不被最新噪声挤出，召回列表按相似度排序。"""
+    seed_claims(store, ["甲偏爱喝绿茶。"] + [f"甲偏爱喝乌龙茶第{i}种。" for i in range(10)])
+    with store.transaction() as database:
+        database.execute("UPDATE fact_claims SET updated_at=updated_at-10 WHERE fact_key='0'")
+    dedup = FactDeduplicator(store)
+    paragraph_ids = dedup._scope_paragraphs("person", "qq:1")
+    found = dedup._candidates("person", "qq:1", "甲偏爱喝绿茶。", paragraph_ids)
+    assert [row["text"] for row in found][0] == "甲偏爱喝绿茶。"
+    assert len(found) <= 14
+
+
+@pytest.mark.asyncio
+async def test_store_candidate_list_is_capped_and_keeps_similar(store, monkeypatch):
+    """存储候选截断到 6 条，相似候选经截断保留，发给模型的编号列表不再满载。"""
+    seed_claims(store, ["甲特别偏爱喝绿茶。"] + [f"甲偏爱喝乌龙茶第{i}种。" for i in range(10)])
+    with store.transaction() as database:
+        database.execute("UPDATE fact_claims SET updated_at=updated_at-10 WHERE fact_key='0'")
+    calls = model(monkeypatch, lambda fact, candidates: {"fact_id": fact["fact_id"], "action": "keep"})
+    await coordinator(store).plan(
+        scope_type="person", scope_id="qq:1", facts=[{"fact_id": "f1", "text": "甲偏爱喝绿茶。"}], source=source(2)
+    )
+    rows = calls[0]["candidates"]["f1"]
+    assert len(rows) <= 6
+    assert any(row["text"] == "甲特别偏爱喝绿茶。" for row in rows)
 
 
 @pytest.mark.asyncio

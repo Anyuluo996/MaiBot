@@ -1,4 +1,5 @@
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -446,6 +447,55 @@ async def test_chat_summary_writeback_service_skips_when_threshold_not_reached(m
     await service._handle_message(message)
 
     assert called is False
+
+
+@pytest.mark.asyncio
+async def test_image_description_compensation_failure_logs_warning(monkeypatch, caplog):
+    """补偿摘要导入失败不能只在账本里静默重试， WARNING 必须可见。"""
+    completed = []
+    config = SimpleNamespace(
+        a_memorix=SimpleNamespace(
+            integration=SimpleNamespace(chat_summary_writeback_context_length=7),
+            image_memory=SimpleNamespace(job_batch_size=4),
+        )
+    )
+    monkeypatch.setattr(memory_flow_module, "global_config", config)
+
+    async def fake_image_memory(**kwargs):
+        if kwargs.get("action") == "claim_description_compensations":
+            return {
+                "success": True,
+                "lease_token": "lease-1",
+                "items": [
+                    {
+                        "chat_id": "chat-1",
+                        "message_id": "m-1",
+                        "occurred_at": 100.0,
+                        "summary_external_id": "image_description_compensation:o-1:h-1",
+                        "occurrence_id": "o-1",
+                        "description_hash": "h-1",
+                    }
+                ],
+            }
+        if kwargs.get("action") == "complete_description_compensation":
+            completed.append(kwargs)
+            return {"success": True}
+        raise AssertionError(f"意外动作: {kwargs.get('action')}")
+
+    async def fake_ingest_summary(**kwargs):
+        return SimpleNamespace(success=False, detail="错误: 去重目标不属于当前候选")
+
+    monkeypatch.setattr(memory_flow_module.memory_service, "image_memory", fake_image_memory)
+    monkeypatch.setattr(memory_flow_module.memory_service, "ingest_summary", fake_ingest_summary)
+
+    with caplog.at_level(logging.WARNING):
+        await memory_flow_module.ImageMemoryWritebackService._process_description_compensations(SimpleNamespace())
+
+    assert completed and completed[0]["success"] is False
+    assert any(
+        record.levelno == logging.WARNING and "图片描述补偿摘要导入失败" in record.message
+        for record in caplog.records
+    )
 
 
 @pytest.mark.asyncio
