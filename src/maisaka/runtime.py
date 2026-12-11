@@ -749,6 +749,49 @@ class MaisakaHeartFlowChatting(MaisakaRuntimeDisplayMixin):
         self._queue_proactive_turn(proactive_trigger_message)
         return {"task_id": task_id, "queued": True}
 
+    def cancel_internal_task(self, task_id: str) -> bool:
+        """撤销一个尚未消费的 internal task。
+
+        供投递方在放弃强制回合（如转直发）前调用，防止迟到消费的回合把已用其他通路
+        发出的内容再发一遍。成功 = proactive 触发单槽仍持有该 task 且未被消费：
+        清空槽位与逻辑轮次、非阻塞排掉一个待消费的 "proactive" 信号（其余信号原样
+        回队）、清理同任务的强制触发状态，并从聊天历史移除对应内部传话——不清历史
+        会让迟到回合仍能看到卡片内容而自发提及，构成语义双发。
+
+        Returns:
+            槽位匹配且撤销完成返回 True；槽位不匹配（回合已在消费中）或会话归属
+            Focus 共享组（载荷已移交共享组，本地无槽位可撤）返回 False。
+        """
+        if self._focus_group is not None:
+            return False
+        trigger_message = self._proactive_trigger_message
+        if trigger_message is None or trigger_message.message_id != task_id:
+            return False
+        self._proactive_trigger_message = None
+        self._proactive_logical_turn_id = None
+        requeue: List[str] = []
+        removed_signal = False
+        while True:
+            try:
+                signal = self._internal_turn_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if signal == "proactive" and not removed_signal:
+                removed_signal = True
+                continue
+            requeue.append(signal)
+        for signal in requeue:
+            self._internal_turn_queue.put_nowait(signal)
+        if self._forced_turn_message_id == task_id:
+            self._clear_forced_turn_state()
+        self._chat_history[:] = [
+            message
+            for message in self._chat_history
+            if not (isinstance(message, InternalContextMessage) and message.message_id == task_id)
+        ]
+        logger.info(f"{self.log_prefix} 已撤销未消费的内部任务: task_id={task_id}")
+        return True
+
     def ensure_desktop_screen_allowed(self) -> None:
         if self._focus_group is not None:
             raise RuntimeError("主人私聊启用了共享 Focus，不能投递桌面观察")

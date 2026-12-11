@@ -643,3 +643,59 @@ class BotPlatformAccount(SQLModel, table=True):
     last_adapter_id: Optional[str] = Field(default=None, max_length=255, nullable=True)
     last_plugin_id: Optional[str] = Field(default=None, max_length=255, nullable=True)
     last_gateway_name: Optional[str] = Field(default=None, max_length=255, nullable=True)
+
+
+class InterestTopic(SQLModel, table=True):
+    """兴趣分享话题台账（内容驱动主动消息，docs/内容驱动主动消息-设计方案.md）。
+
+    JSON 载荷（keywords/dossier/shared_buckets）按全库惯例存 Text 列 JSON 字符串；
+    事件预约行存于 dossier.upcoming_events。updated_at 兼作状态变更时间锚点
+    （终态行保留期清理与复活窗口均以它计）。
+    """
+
+    __tablename__ = "interest_topics"  # type: ignore
+    __table_args__ = (
+        Index("ix_interest_topics_chat_status", "chat_id", "status"),
+        Index("ix_interest_topics_chat_last_seen", "chat_id", "last_seen_at"),
+    )
+
+    id: str = Field(primary_key=True, max_length=64)
+    chat_id: str = Field(index=True, max_length=255)  # session_id，消费 DB 既有聊天流
+    title: str = Field(index=True, max_length=64)  # ≤20 字（64 长度上限留多字节余量）
+    category: str = Field(max_length=32)  # match|game|show|product|person|event|other
+    keywords: str = Field(default="[]", sa_column=Column(Text, nullable=False))  # JSON 数组，搜索词
+    context_summary: str = Field(default="", max_length=255)  # ≤60 字提取上下文
+    interest_signals: str = Field(default="", max_length=64)  # 提问|期待|争论|计划|抱怨
+    status: str = Field(index=True, max_length=16)  # candidate|longterm|archived|expired
+    seen_days: int = Field(default=1)  # 跨自然日计数（05:00 切日）
+    seen_count: int = Field(default=1)  # 总提及计数
+    first_seen_at: datetime = Field(default_factory=datetime.now, sa_column=Column(DateTime, nullable=False))
+    last_seen_at: datetime = Field(default_factory=datetime.now, sa_column=Column(DateTime, index=True, nullable=False))
+    dossier: str = Field(default="", sa_column=Column(Text, nullable=False))  # JSON：facts/upcoming_events/confidence/last_searched_at/backoff
+    shared_buckets: str = Field(default="[]", sa_column=Column(Text, nullable=False))  # JSON：已消费 bucket 名+hash+时间
+    last_shared_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime, nullable=True))
+    responded: bool = Field(default=False)  # 最近一次分享是否获群友响应
+    share_backoff_until: Optional[datetime] = Field(default=None, sa_column=Column(DateTime, nullable=True))
+    share_backoff_reason: str = Field(default="", max_length=32)
+    created_at: datetime = Field(default_factory=datetime.now, sa_column=Column(DateTime, nullable=False))
+    updated_at: datetime = Field(default_factory=datetime.now, sa_column=Column(DateTime, nullable=False))
+
+
+class InterestStreamState(SQLModel, table=True):
+    """兴趣分享的每流状态（提取水位/节奏计数/配额计数/出站共账）。session_id="__global__" 为全局计数单行。"""
+
+    __tablename__ = "interest_stream_states"  # type: ignore
+
+    session_id: str = Field(primary_key=True, max_length=255)
+    last_covered_time: float = Field(default=0.0)  # 提取增量水位（秒级时间戳）
+    last_extract_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime, nullable=True))
+    extract_count_today: int = Field(default=0)
+    extract_date: str = Field(default="", max_length=16)  # 05:00 切日边界日期
+    search_count_today: int = Field(default=0)
+    search_date: str = Field(default="", max_length=16)
+    digest_count_today: int = Field(default=0)
+    digest_date: str = Field(default="", max_length=16)
+    share_count_today: int = Field(default=0)
+    share_date: str = Field(default="", max_length=16)
+    direct_fallback_streak: int = Field(default=0)  # 直发降级连败计数（频率=0 opt-in 直发不计数）
+    last_outbound_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime, nullable=True))  # 最近出站（scheduler 等插件共账）

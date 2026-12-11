@@ -5930,3 +5930,139 @@ class PluginRuntimeConfig(ConfigBase):
         },
     )
     """插件需要网页截图或渲染时使用的浏览器配置。"""
+
+
+class InterestShareConfig(ConfigBase):
+    """兴趣分享（内容驱动主动消息）配置，docs/内容驱动主动消息-设计方案.md。
+
+    从群聊提取兴趣话题 -> 搜索增强档案 -> 群静默时主动分享 -> 多天重复提取转长期画像。
+    全部开关默认关闭，灰度 opt-in。
+    """
+
+    __ui_label__ = "兴趣分享"
+
+    enabled: bool = Field(
+        default=False,
+        json_schema_extra={'x-widget': 'switch', 'label': {'zh_CN': '启用兴趣分享', 'en_US': 'Enable interest sharing', 'ja_JP': '興味シェアを有効化'}},
+    )
+    """全局开关；关闭时后台循环空转，零 LLM/搜索/DB 写成本。"""
+
+    groups: List[str] = Field(default_factory=list, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '群白名单', 'en_US': 'Group whitelist', 'ja_JP': 'グループホワイトリスト'}})
+    """空=全部群聊流；非空=仅列出的聊天流（session_id 精确匹配，语义对齐 plugin.usage_permissions.*.allow_chats）。双 bot 部署时各 bot 的名单必须不相交。"""
+
+    search_backend: str = Field(default='plugin', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '搜索后端', 'en_US': 'Search backend', 'ja_JP': '検索バックエンド'}})
+    """plugin=按原始名直调 anyul.web-search 插件工具；core=核心统一联网服务。故障退避暴露，不运行时静默切换。"""
+
+    search_timeout_seconds: float = Field(default=90.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '搜索整体超时（秒）', 'en_US': 'Search timeout (s)', 'ja_JP': '検索タイムアウト（秒）'}})
+    """须大于组件 RPC 默认 60s，仅兜进程级悬挂。"""
+
+    extract_min_interval_minutes: float = Field(default=60.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '单流最小提取间隔（分钟）', 'en_US': 'Per-stream extract min interval (min)', 'ja_JP': 'ストリーム毎最小抽出間隔（分）'}})
+    """全局 tick 60s，每流提取间隔独立计时。"""
+
+    extract_per_stream_daily_quota: int = Field(default=10, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '单流日提取配额', 'en_US': 'Per-stream daily extract quota', 'ja_JP': 'ストリーム毎日抽出上限'}})
+    """单流每天最多几次提取 LLM 调用。"""
+
+    extract_daily_budget: int = Field(default=100, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '全局日提取预算', 'en_US': 'Daily extract budget', 'ja_JP': '日次抽出予算'}})
+    """全局每天提取 LLM 调用上限；大于搜索预算是刻意漏斗，多数话题无档案属预期。"""
+
+    extract_llm_task: str = Field(default='memory', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '提取任务池', 'en_US': 'Extract LLM task', 'ja_JP': '抽出タスク'}})
+    """话题提取使用的模型任务池名。"""
+
+    search_daily_budget: int = Field(default=30, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '日搜索预算', 'en_US': 'Daily search budget', 'ja_JP': '日次検索予算'}})
+    """全局每天 web_search 调用上限。"""
+
+    digest_daily_budget: int = Field(default=30, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '日消化预算', 'en_US': 'Daily digest budget', 'ja_JP': '日次消化予算'}})
+    """全局每天搜索结果消化 LLM 调用上限。"""
+
+    digest_llm_task: str = Field(default='utils', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '消化任务池', 'en_US': 'Digest LLM task', 'ja_JP': '消化タスク'}})
+    """搜索结果消化使用的模型任务池名。"""
+
+    candidate_refresh_hours: float = Field(default=12.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'candidate 档案刷新间隔（小时）', 'en_US': 'Candidate refresh interval (h)', 'ja_JP': '候補更新間隔（時間）'}})
+    """candidate 话题档案的例行刷新间隔（仅 last_seen 48h 内）。"""
+
+    share_fresh_hours: float = Field(default=6.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '分享前档案新鲜度（小时）', 'en_US': 'Share freshness (h)', 'ja_JP': 'シェア前鮮度（時間）'}})
+    """即将分享但档案距上次搜索超过该时长时先刷新再分享。"""
+
+    silence_threshold_minutes: float = Field(default=45.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '静默阈值（分钟）', 'en_US': 'Silence threshold (min)', 'ja_JP': '静寂しきい値（分）'}})
+    """流内最近一条消息（含 bot）距今超过该时长才允许主动分享；对话进行中绝不插入。"""
+
+    share_event_lead_minutes: float = Field(default=120.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '赛前卡提前量（分钟）', 'en_US': 'Event lead (min)', 'ja_JP': 'イベント前リード（分）'}})
+    """未来事件到点前多少分钟尝试分享预告（P1 投递面）。"""
+
+    share_event_lag_minutes: float = Field(default=90.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '赛果卡滞后量（分钟）', 'en_US': 'Event lag (min)', 'ja_JP': 'イベント後ラグ（分）'}})
+    """未来事件到点后多少分钟强制刷新搜赛果（P1 投递面）。"""
+
+    preshare_recheck_minutes: float = Field(default=15.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '赛前卡顺延重查间隔（分钟）', 'en_US': 'Preshare recheck (min)', 'ja_JP': '再確認間隔（分）'}})
+    """赛前卡到点时对话活跃的顺延重查间隔（P1）。"""
+
+    response_window_minutes: float = Field(default=30.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '分享响应判定窗（分钟）', 'en_US': 'Response window (min)', 'ja_JP': '反応判定窓（分）'}})
+    """分享后多少分钟内出现群友新消息算有响应。"""
+
+    share_consume_window_minutes: float = Field(default=10.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '消费确认窗（分钟）', 'en_US': 'Consume window (min)', 'ja_JP': '消費確認窓（分）'}})
+    """强制回合入队后等待出站通知的窗口，超窗按 planner 放弃或转直发处理。"""
+
+    planner_abandon_backoff_hours: float = Field(default=12.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'planner 放弃退避（小时）', 'en_US': 'Abandon backoff (h)', 'ja_JP': '断念バックオフ（時間）'}})
+    """planner 放弃/消费窗超时后该话题多久内不再尝试分享。"""
+
+    direct_fallback_streak_limit: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '直发降级连败上限', 'en_US': 'Direct fallback streak limit', 'ja_JP': '直送連敗上限'}})
+    """连续多少次直发降级后该流当日停分享（频率=0 opt-in 直发不计数）。"""
+
+    direct_fallback_llm_task: str = Field(default='replyer_lite', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '直发生成任务池', 'en_US': 'Direct fallback LLM task', 'ja_JP': '直送タスク'}})
+    """直发降级文本生成使用的模型任务池名。"""
+
+    max_pending_events_per_topic: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '每话题未触发预约上限', 'en_US': 'Max pending events per topic', 'ja_JP': '話題毎予約上限'}})
+    """超出取最早丢弃最新。"""
+
+    share_into_frequency_zero_streams: bool = Field(
+        default=False,
+        json_schema_extra={'x-widget': 'switch', 'label': {'zh_CN': '允许分享进频率为 0 的流', 'en_US': 'Share into frequency-0 streams', 'ja_JP': '頻度0のストリームへ共有'}},
+    )
+    """talk_value=0 是运营者显式静默指令；默认整体跳过此类流的分享调度。开启后跳过强制回合直接直发且不计入降级连败。"""
+
+    stream_active_gate_days: int = Field(default=3, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '流活跃度门（天）', 'en_US': 'Stream active gate (days)', 'ja_JP': 'ストリーム活動ゲージ（日）'}})
+    """最近 N 天无群友消息的流跳过分享（死群门）。"""
+
+    share_cooldown_hours: float = Field(default=6.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '流级分享冷却（小时）', 'en_US': 'Share cooldown (h)', 'ja_JP': 'シェア冷却（時間）'}})
+    """同流两次主动分享（含 scheduler 插件发言共账）的最短间隔。"""
+
+    daily_share_cap_per_stream: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '流级日分享配额', 'en_US': 'Per-stream daily share cap', 'ja_JP': 'ストリーム毎日シェア上限'}})
+    """单流每天最多主动分享几条；超限当日不再分享，话题不惩罚。"""
+
+    daily_share_cap_global: int = Field(default=10, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '全局日分享配额', 'en_US': 'Global daily share cap', 'ja_JP': '全体日次シェア上限'}})
+    """全局每天主动分享上限。"""
+
+    daily_share_global_per_stream_max: int = Field(default=3, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '单流全局占用上限', 'en_US': 'Per-stream global cap', 'ja_JP': 'ストリーム毎全体上限'}})
+    """软公平：单流每天最多占全局配额几条，防少数活跃流吃光。"""
+
+    quiet_hours: str = Field(default='01:00-08:00', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '静默时段', 'en_US': 'Quiet hours', 'ja_JP': '静寂時間'}})
+    """该本地时段不分享，到点顺延至窗口开 + jitter（0-60min 代码常量）。"""
+
+    topic_fresh_hours: float = Field(default=48.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '话题新鲜度（小时）', 'en_US': 'Topic freshness (h)', 'ja_JP': '話題鮮度（時間）'}})
+    """last_seen 超过该时长的话题不再常规分享（预约卡豁免此门）。"""
+
+    promote_days: int = Field(default=3, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '长期化天数', 'en_US': 'Promote days', 'ja_JP': '長期化日数'}})
+    """跨多少个不同自然日（05:00 切日）被提取/再提及后晋升 longterm。"""
+
+    longterm_refresh_hours: float = Field(default=24.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'longterm 刷新间隔（小时）', 'en_US': 'Longterm refresh (h)', 'ja_JP': '長期更新間隔（時間）'}})
+    """longterm 话题可分享期（last_seen 48h 内）的例行刷新间隔；超 48h 不例行刷新。"""
+
+    longterm_silent_days: int = Field(default=14, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'longterm 衰减天数', 'en_US': 'Longterm silent days', 'ja_JP': '長期無反応日数'}})
+    """longterm 连续 N 天无新提及转 archived（档案保留，可复活）。"""
+
+    profile_max_topics: int = Field(default=5, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '画像话题上限', 'en_US': 'Profile max topics', 'ja_JP': 'プロフィール上限'}})
+    """每流注入 planner 的长期话题数上限（P1 画像注入面）。"""
+
+    timing_judge_enabled: bool = Field(
+        default=False,
+        json_schema_extra={'x-widget': 'switch', 'label': {'zh_CN': '启用 LLM 时机判定', 'en_US': 'Enable timing judge', 'ja_JP': 'タイミング判定を有効化'}},
+    )
+    """静默满足后追加一次轻模型判定「现在说合适吗」。"""
+
+    timing_judge_llm_task: str = Field(default='fast_model', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '时机判定任务池', 'en_US': 'Timing judge LLM task', 'ja_JP': 'タイミング判定タスク'}})
+    """时机判定使用的模型任务池名。"""
+
+    candidate_ttl_days: int = Field(default=7, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'candidate 过期天数', 'en_US': 'Candidate TTL (days)', 'ja_JP': '候補TTL（日）'}})
+    """candidate 连续 N 天无再提及转 expired。"""
+
+    archive_days: int = Field(default=30, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'archived 保留天数', 'en_US': 'Archive retention (days)', 'ja_JP': 'アーカイブ保持日数'}})
+    """archived 行保留 N 天后物理删除。"""

@@ -273,6 +273,10 @@ class MainSystem:
                 periodic_file_cleanup(),
                 periodically_replay_deferred_learning(),
             ]
+            # 兴趣分享后台循环（默认关，interest_share.enabled 开启；tick 内自查开关支持热重载）。
+            from src.chat.interest import start_background_tasks as _start_interest_tasks
+
+            tasks.extend(_start_interest_tasks())
             if global_config.debug.enable_console_input:
                 # Worker 不读取 stdin，宿主通过专用 IPC 接口投递本地操作员消息。
                 logger.info("终端输入已启用：请在宿主终端使用 /use 选择此 Bot")

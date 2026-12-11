@@ -44,6 +44,7 @@ from .official_configs import (
     EmojiConfig,
     ExperimentalConfig,
     ExpressionConfig,
+    InterestShareConfig,
     JargonConfig,
     LogConfig,
     MaimMessageConfig,
@@ -75,7 +76,7 @@ BOT_CONFIG_PATH: Path = (CONFIG_DIR / "bot_config.toml").resolve().absolute()
 MODEL_CONFIG_PATH: Path = (CONFIG_DIR / "model_config.toml").resolve().absolute()
 LEGACY_ENV_PATH: Path = (PROJECT_ROOT / ".env").resolve().absolute()
 MMC_VERSION: str = read_project_version(PROJECT_ROOT)
-CONFIG_VERSION: str = "8.16.42"
+CONFIG_VERSION: str = "8.17.0"
 MODEL_CONFIG_VERSION: str = "1.17.30"
 
 logger = get_logger("config")
@@ -139,6 +140,9 @@ class Config(ConfigBase):
 
     message_receive: MessageReceiveConfig = Field(default_factory=MessageReceiveConfig)
     """消息接收配置类"""
+
+    interest_share: InterestShareConfig = Field(default_factory=InterestShareConfig)
+    """兴趣分享（内容驱动主动消息）配置类"""
 
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     """语音配置类"""
