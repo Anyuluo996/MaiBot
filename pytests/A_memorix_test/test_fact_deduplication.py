@@ -341,6 +341,42 @@ async def test_store_candidate_list_is_capped_and_keeps_similar(store, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_floor_filters_junk_keeps_exact_and_paraphrase(store):
+    """低于相似度地板的关键词召回候选不进判定面；精确命中（ratio=1.0）与真复述存活。"""
+    seed_claims(
+        store,
+        ["甲偏爱喝绿茶。", "甲偏爱喝绿茶，尤其是明前龙井。"]
+        + [f"绿茶饼是甲去年秋天在古镇旅游时买来送人的手信第{i}件。" for i in range(6)],
+    )
+    dedup = FactDeduplicator(store)
+    paragraph_ids = dedup._scope_paragraphs("person", "qq:1")
+    found = dedup._candidates("person", "qq:1", "甲偏爱喝绿茶。", paragraph_ids)
+    texts = [row["text"] for row in found]
+    assert "甲偏爱喝绿茶。" in texts
+    assert any("明前龙井" in text for text in texts)
+    assert all("绿茶饼" not in text for text in texts)
+
+
+@pytest.mark.asyncio
+async def test_floor_filters_payload_candidates(store, monkeypatch):
+    """发给模型的判定面不含地板以下候选（向量搜索桩置空，隔离关键词路径行为）。"""
+    seed_claims(
+        store,
+        ["甲偏爱喝绿茶，尤其是明前龙井。"]
+        + [f"绿茶饼是甲去年秋天在古镇旅游时买来送人的手信第{i}件。" for i in range(6)],
+    )
+    dedup = coordinator(store)
+    dedup.vectors = SimpleNamespace(search=lambda query, k=8, allowed_ids=(): ([], []))
+    calls = model(monkeypatch, lambda fact, candidates: {"fact_id": fact["fact_id"], "action": "keep"})
+    await dedup.plan(
+        scope_type="person", scope_id="qq:1", facts=[{"fact_id": "f1", "text": "甲偏爱喝绿茶。"}], source=source(2)
+    )
+    texts = [row["text"] for row in calls[0]["candidates"]["f1"]]
+    assert any("明前龙井" in text for text in texts)
+    assert all("绿茶饼" not in text for text in texts)
+
+
+@pytest.mark.asyncio
 async def test_historical_candidates_do_not_crowd_out_same_batch_duplicate(store, monkeypatch):
     for index in range(8):
         text = f"甲收藏物件{index}。"

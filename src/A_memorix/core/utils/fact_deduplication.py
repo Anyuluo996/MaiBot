@@ -46,6 +46,13 @@ def normalized_fact(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).split()).casefold()
 
 
+# 候选相似度地板（normalized 文本 ratio）：低于该值的候选与事实明显无关，只会扩大判定面、
+# 诱发末位+1 编号幻觉与跨事实串引（62k 历史候选池满载场景残留校验失败的主源）。真复述通常
+# ≥0.4，宁缺勿滥——漏掉一条边缘候选的代价是少并一次（轻微），保留垃圾候选的代价是整批
+# 校验失败重试（严重）。归一化精确相等的候选 ratio=1.0 天然过阈，无需特判。
+CANDIDATE_SIMILARITY_FLOOR = 0.30
+
+
 def visible_fact_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     """写入决定和疑似重复关系仅供内部恢复，不进入检索或画像的模型输入。"""
     return {
@@ -131,7 +138,15 @@ class FactDeduplicator:
                     (scope_type, scope_id, now, now, *[f"%{term}%" for term in terms]),
                 )
         result: Dict[str, Dict[str, Any]] = {}
+        fact_normalized = normalized_fact(text)
         for row in rows:
+            # 相似度地板预筛：明显无关的候选不进判定面，也不浪费 evidence 查询；
+            # 预筛后编号列表更短，模型引用错编号的概率随之下降。
+            if (
+                SequenceMatcher(None, fact_normalized, normalized_fact(row["value_text"])).ratio()
+                < CANDIDATE_SIMILARITY_FLOOR
+            ):
+                continue
             evidence = self.store.get_fact_evidence(row["claim_id"])
             paragraph = next(
                 (
@@ -152,8 +167,9 @@ class FactDeduplicator:
                     "person_ids": self._claim_people(evidence, paragraph),
                     "observations": [item["metadata"] for item in evidence if item["evidence_type"] == "source"][:2],
                 }
-        # 关键词召回按 updated_at 排序，常混入与事实弱相关的近期内容；按文本相似度
-        # 排序后交由 plan() 截断，编号列表越短，模型引用错编号的概率越低。
+        # 关键词召回按 updated_at 排序，常混入与事实弱相关的近期内容；弱相关候选已在
+        # 上方被相似度地板预筛剔除，再按相似度排序交由 plan() 截断，编号列表越短，
+        # 模型引用错编号的概率越低。
         candidates = list(result.values())
         candidates.sort(
             key=lambda row: SequenceMatcher(None, normalized_fact(text), normalized_fact(row["text"])).ratio(),
