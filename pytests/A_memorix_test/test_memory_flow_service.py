@@ -16,6 +16,57 @@ def _fake_global_config(**integration_values):
     )
 
 
+def _image_message():
+    from datetime import datetime
+
+    from src.common.data_models.message_component_data_model import ImageComponent
+
+    component = ImageComponent(binary_data=b"fake-png-bytes", binary_hash="abc123")
+    return SimpleNamespace(
+        raw_message=SimpleNamespace(components=[component]),
+        session_id="c1",
+        message_id="m1",
+        timestamp=datetime(2026, 12, 15, 12, 0, 0),
+    )
+
+
+@pytest.mark.asyncio
+async def test_image_writeback_rejection_maps_to_terminal_error(monkeypatch):
+    """内核 error_kind=ImageRejectedError → 终态异常；其余失败保持可重试 RuntimeError。"""
+    import sys
+
+    from src.A_memorix.core.image import asset_store
+
+    service = memory_flow_module.ImageMemoryWritebackService()
+    monkeypatch.setattr(service, "_enabled", lambda: True)
+    # image_manager 在抛错点之前导入；测试环境用桩隔离其模块级副作用
+    monkeypatch.setitem(sys.modules, "src.chat.image_system.image_manager", SimpleNamespace(
+        image_manager=SimpleNamespace(get_cached_image_description=lambda h: "")
+    ))
+
+    async def rejected(action="ingest", **kwargs):
+        # error_kind 用类型名动态取值：契约是 type(exc).__name__，类重命名应击穿本测试
+        return {
+            "success": False,
+            "error": "图片超过大小限制: 14810000 > 10485760",
+            "error_kind": asset_store.ImageRejectedError.__name__,
+        }
+
+    monkeypatch.setattr(memory_flow_module.memory_service, "image_memory", rejected)
+    with pytest.raises(ExceptionGroup) as info:
+        await service._handle_message(_image_message())
+    assert isinstance(info.value.exceptions[0], memory_flow_module.ImageWriteTerminalError)
+    assert isinstance(info.value.exceptions[0], asset_store.ImageRejectedError) is False
+
+    async def transient(action="ingest", **kwargs):
+        return {"success": False, "error": "嵌入服务暂不可用"}
+
+    monkeypatch.setattr(memory_flow_module.memory_service, "image_memory", transient)
+    with pytest.raises(ExceptionGroup) as retryable:
+        await service._handle_message(_image_message())
+    assert not isinstance(retryable.value.exceptions[0], memory_flow_module.ImageWriteTerminalError)
+
+
 def test_person_fact_parse_fact_list_deduplicates_and_filters_short_items():
     raw = '["他喜欢猫", "他喜欢猫", "好", "", "他会弹吉他"]'
 

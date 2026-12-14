@@ -29,6 +29,13 @@ class InspectedImage:
     frame_count: int
 
 
+class ImageRejectedError(ValueError):
+    """图片未通过入库校验的终态拒绝（体积/像素超限、格式与内容无法解析、空内容）。
+
+    这些是输入的永久属性，重试必然复现，调用方应跳过而不是保留重试。
+    """
+
+
 class ImageAssetStore:
     """在受控目录中按原始入库字节的 SHA-256 保存静态图片。"""
 
@@ -45,9 +52,9 @@ class ImageAssetStore:
     def inspect(self, image_bytes: bytes) -> InspectedImage:
         payload = bytes(image_bytes)
         if not payload:
-            raise ValueError("图片内容为空")
+            raise ImageRejectedError("图片内容为空")
         if len(payload) > self.max_bytes:
-            raise ValueError(f"图片超过大小限制: {len(payload)} > {self.max_bytes}")
+            raise ImageRejectedError(f"图片超过大小限制: {len(payload)} > {self.max_bytes}")
 
         from PIL import Image as PILImage
         from PIL import UnidentifiedImageError
@@ -58,13 +65,13 @@ class ImageAssetStore:
             with PILImage.open(io.BytesIO(payload)) as image:
                 image_format = str(image.format or "").upper()
                 if image_format not in _FORMAT_TO_MIME:
-                    raise ValueError(f"不支持的图片格式: {image_format or 'unknown'}")
+                    raise ImageRejectedError(f"不支持的图片格式: {image_format or 'unknown'}")
                 width, height = int(image.width), int(image.height)
                 frame_count = int(getattr(image, "n_frames", 1) or 1)
         except (UnidentifiedImageError, OSError) as exc:
-            raise ValueError("无法解析图片内容") from exc
+            raise ImageRejectedError("无法解析图片内容") from exc
         if width <= 0 or height <= 0 or width * height > self.max_pixels:
-            raise ValueError(f"图片像素超过限制: {width}x{height}")
+            raise ImageRejectedError(f"图片像素超过限制: {width}x{height}")
         return InspectedImage(
             byte_size=len(payload),
             extension="jpg" if image_format == "JPEG" else image_format.lower(),

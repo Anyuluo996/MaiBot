@@ -319,9 +319,14 @@ async def test_deleted_asset_cannot_be_published_after_embedding_await(tmp_path:
 
 
 def test_asset_store_rejects_arbitrary_bytes(tmp_path: Path) -> None:
+    from src.A_memorix.core.image.asset_store import ImageRejectedError
+
     store = ImageAssetStore(tmp_path / "assets", max_bytes=1024, max_pixels=1000)
-    with pytest.raises(ValueError, match="无法解析图片"):
+    with pytest.raises(ImageRejectedError, match="无法解析图片"):
         store.inspect(b"not-an-image")
+    # 体积判定先于内容解析：超限字节串直接终态拒绝
+    with pytest.raises(ImageRejectedError, match="大小限制"):
+        store.inspect(b"\x89PNG" + b"\x00" * 2048)
 
 
 @pytest.mark.asyncio

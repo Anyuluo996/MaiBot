@@ -34,6 +34,19 @@ from .person_fact_reverification import reclassify_historical_person_facts
 logger = get_logger("memory_flow_service")
 
 
+class ImageWriteTerminalError(RuntimeError):
+    """图片入库的终态失败（内核校验拒绝）：输入属性永久不变，重试必然复现。"""
+
+
+def _has_terminal_image_failure(exc: BaseException) -> bool:
+    """失败链（含嵌套 ExceptionGroup）内任一异常为内核校验拒绝（error_kind=ImageRejectedError）→ 整个任务终态。"""
+    if isinstance(exc, ImageWriteTerminalError):
+        return True
+    if isinstance(exc, ExceptionGroup):
+        return exc.subgroup(ImageWriteTerminalError) is not None
+    return False
+
+
 @dataclass
 class PersonFactEvidence:
     target_messages: List[Any]
@@ -872,10 +885,19 @@ class ImageMemoryWritebackService:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                await asyncio.to_thread(
-                    journal.fail, job, str(exc), 1 + int(global_config.a_memorix.image_memory.job_max_retries)
-                )
-                logger.warning(f"图片记忆写入失败，任务已保留: {exc}", exc_info=True)
+                if _has_terminal_image_failure(exc):
+                    # 内核校验拒绝（体积/像素超限、格式无法解析等）：重试必然复现，直接落终态
+                    # 不再保留重试（fail 按 max_attempts=1 即刻 failed，仍可经 WebUI 手动复活）。
+                    # ExceptionGroup 的 str() 不含子异常文本，拍平后落账保住根因可见性。
+                    reasons = exc.exceptions if isinstance(exc, ExceptionGroup) else (exc,)
+                    detail = "; ".join(f"{type(item).__name__}: {item}" for item in reasons)
+                    await asyncio.to_thread(journal.fail, job, f"校验拒绝终态跳过: {detail}", 1)
+                    logger.warning(f"图片记忆写入失败，校验拒绝终态跳过不重试: {detail}")
+                else:
+                    await asyncio.to_thread(
+                        journal.fail, job, str(exc), 1 + int(global_config.a_memorix.image_memory.job_max_retries)
+                    )
+                    logger.warning(f"图片记忆写入失败，任务已保留: {exc}", exc_info=True)
 
     async def _compensation_loop(self) -> None:
         """处理持久化的晚到描述任务，进程中断后由租约重新领取。"""
@@ -995,6 +1017,8 @@ class ImageMemoryWritebackService:
                 from src.chat.image_system.image_manager import image_manager
 
                 if not result.get("success"):
+                    if str(result.get("error_kind") or "") == "ImageRejectedError":
+                        raise ImageWriteTerminalError(str(result.get("error") or "图片记忆写入失败"))
                     raise RuntimeError(str(result.get("error") or "图片记忆写入失败"))
 
                 cached_description = image_manager.get_cached_image_description(component.binary_hash)

@@ -431,7 +431,9 @@ class MemoryService:
             return payload if isinstance(payload, dict) else {"success": False, "error": "invalid_payload"}
         except Exception as exc:
             logger.warning(f"图片记忆调用失败: {exc}")
-            return {"success": False, "error": str(exc)}
+            # error_kind 保留异常类型名供写回 worker 区分终态拒绝（如 ImageRejectedError）
+            # 与可重试失败；异常实例跨 dict 边界不再保留，类型名即契约。
+            return {"success": False, "error": str(exc), "error_kind": type(exc).__name__}
 
     async def graph_admin(self, *, action: str, **kwargs) -> Dict[str, Any]:
         try:

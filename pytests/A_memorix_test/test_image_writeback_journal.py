@@ -84,6 +84,42 @@ async def test_worker_reloads_pending_message_after_restart(tmp_path: Path, monk
     assert service._journal.list_jobs("done", 25, 0)["total"] == 1
 
 
+@pytest.mark.asyncio
+async def test_worker_terminal_rejection_skips_retry(tmp_path: Path, monkeypatch):
+    """内核校验拒绝（ImageWriteTerminalError）→ 任务即刻终态，不进入重试退避。"""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import asyncio
+
+    from src.services import memory_flow_service as flow
+
+    path = tmp_path / "jobs.sqlite3"
+    service = flow.ImageMemoryWritebackService(path)
+    monkeypatch.setattr(service, "_enabled", lambda: True)
+    service._journal = ImageWritebackJournal(path)
+    service._journal.enqueue("real-chat", "poison-image")
+    message = SimpleNamespace(session_id="real-chat", message_id="poison-image")
+
+    async def handle(value):
+        assert value is message
+        service._stopping = True  # 终态处理后退出 worker，循环断言落在下方
+        raise ExceptionGroup(
+            "消息中的图片组件处理失败",
+            [flow.ImageWriteTerminalError("图片超过大小限制: 14810000 > 10485760")],
+        )
+
+    monkeypatch.setattr(flow, "find_messages", lambda **kwargs: [message])
+    monkeypatch.setattr(service, "_handle_message", AsyncMock(side_effect=handle))
+    await asyncio.wait_for(service._worker_loop(), 2)
+    failed = service._journal.list_jobs("failed", 25, 0)["items"]
+    assert len(failed) == 1
+    assert "校验拒绝终态跳过" in failed[0]["last_error"]
+    assert "图片超过大小限制: 14810000 > 10485760" in failed[0]["last_error"]  # 根因可见（group 已拍平）
+    assert failed[0]["attempts"] == 1  # 未进入重试退避（attempts=1 即达 max_attempts=1）
+    assert service._journal.next_job() is None
+
+
 def test_journal_supports_concurrent_calls_from_other_threads(tmp_path: Path):
     journal = ImageWritebackJournal(tmp_path / "jobs.sqlite3")
     creator_thread = get_ident()
