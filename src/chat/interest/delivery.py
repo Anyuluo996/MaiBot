@@ -203,9 +203,10 @@ async def handle_slot_deadline(service: "InterestService", slot: ShareSlot, now:
     from src.chat.heart_flow.heartflow_manager import heartflow_manager
 
     runtime = heartflow_manager.heartflow_chat_list.get(slot.stream_id)
-    # 静默必要条件复核：消费窗内群已开口（人类接话）→ 让位——先撤强制回合（防迟到消费
-    # 打进行中对话或造成记账漂移），再按放弃回滚
-    floor_taken = await _floor_taken(slot, now)
+    # 静默必要条件复核（直发瞬间口径）：复核时刻前 share_floor_silence_minutes 内群已开口
+    # （人类接话）→ 对话进行中，bot 让位——先撤强制回合（防迟到消费打进行中对话或造成
+    # 记账漂移），再按放弃回滚
+    floor_taken = await _floor_taken(slot, now, cfg.share_floor_silence_minutes)
     if slot.terminal is not None:
         return  # 复核期间已被消费：成功分享不回滚
     if floor_taken:
@@ -257,14 +258,19 @@ async def handle_slot_deadline(service: "InterestService", slot: ShareSlot, now:
     )
 
 
-async def _floor_taken(slot: ShareSlot, now: datetime) -> bool:
-    """消费窗内出现新的群友消息 → 人类接话，bot 让位（静默必要条件复核）。"""
+async def _floor_taken(slot: ShareSlot, now: datetime, silence_minutes: float) -> bool:
+    """直发瞬间短静默复核：近 silence_minutes 分钟内出现群友消息 → 对话进行中，bot 让位。
+
+    旧实现回看整个消费窗（10-15min）：入队恰在 45min 静默的尾部，活跃群里窗内几乎必然
+    有人接话（8/8 全灭的逆选择）；「对话进行中绝不插入」的忠实口径是复核时刻仍在对话中，
+    而非窗内曾有人说话。
+    """
     from src.services.message_service import get_messages_by_time_in_chat
 
     messages = await asyncio.to_thread(
         get_messages_by_time_in_chat,
         slot.stream_id,
-        slot.created_at.timestamp(),
+        (now - timedelta(minutes=silence_minutes)).timestamp(),
         now.timestamp(),
         1,
         "latest",
@@ -288,7 +294,12 @@ async def _abandon(service: "InterestService", slot: ShareSlot, topic: "Interest
     today = str(ledger_day(now))
     await asyncio.to_thread(ledger.add_daily_counter, slot.stream_id, "share", today, -1)
     await asyncio.to_thread(ledger.add_daily_counter, GLOBAL_STATE_KEY, "share", today, -1)
-    until = now + timedelta(hours=cfg.planner_abandon_backoff_hours)
+    if reason == "floor_taken":
+        # 时机错失≠内容失败：12h 退避绑定的是 planner 放弃语义，floor 让位短退避
+        # 尽快跟随下一个静默窗
+        until = now + timedelta(minutes=cfg.share_floor_backoff_minutes)
+    else:
+        until = now + timedelta(hours=cfg.planner_abandon_backoff_hours)
     await asyncio.to_thread(ledger.set_share_backoff, slot.topic_id, until, reason, now)
     slot.terminal = "abandoned"
     logger.info(

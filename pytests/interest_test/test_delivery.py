@@ -273,6 +273,52 @@ def test_floor_taken_abandons(wired, patch_db, patch_cfg, monkeypatch):
     asyncio.run(delivery.handle_slot_deadline(svc, slot, NOW + timedelta(minutes=15)))
     assert slot.terminal == "abandoned"
     assert wired.runtime.cancelled == [slot.task_id]  # 让位前先撤强制回合（防迟到消费打断进行中对话）
+    reloaded = ledger.get_topic(topic.id)
+    assert reloaded.share_backoff_until is not None
+    # floor_taken 是时机错失：短退避（默认 30min），不是 planner 放弃的 12h
+    expected = NOW + timedelta(minutes=15 + 30)
+    assert abs((reloaded.share_backoff_until - expected).total_seconds()) < 1
+
+
+def test_floor_recheck_window_is_short(wired, patch_db, patch_cfg, monkeypatch):
+    """floor 复核只回看 share_floor_silence_minutes（默认 5min），不是整个消费窗。"""
+    captured = {}
+
+    def capture_window(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
+        captured["start"] = datetime.fromtimestamp(start_time)
+        captured["end"] = datetime.fromtimestamp(end_time)
+        captured["mai"] = filter_mai
+        return [SimpleNamespace()] if filter_mai else []
+
+    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", capture_window)
+    topic = make_topic("s1", dossier=DOSSIER, now=NOW)
+    svc = service_module.InterestService()
+    asyncio.run(delivery.deliver_share(svc, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
+    slot = svc.inflight["s1"]
+    asyncio.run(delivery.handle_slot_deadline(svc, slot, NOW + timedelta(minutes=15)))
+    assert captured["mai"] is True
+    assert captured["start"] == NOW + timedelta(minutes=10)  # 15min 处复核，只回看 5min
+    assert captured["end"] == NOW + timedelta(minutes=15)
+
+
+def test_old_human_message_does_not_take_floor(wired, patch_db, patch_cfg, monkeypatch):
+    """人类 10min 前接话但复核窗（5min）内静默 → 不让位，直发照常。"""
+    spoke_at = NOW + timedelta(minutes=5)  # deadline（NOW+15）前 10 分钟
+
+    def human_only_in_old_window(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
+        if filter_mai and start_time <= spoke_at.timestamp() <= end_time:
+            return [SimpleNamespace()]
+        return []
+
+    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", human_only_in_old_window)
+    _stub_direct_llm(monkeypatch)
+    topic = make_topic("s1", dossier=DOSSIER, now=NOW)
+    svc = service_module.InterestService()
+    asyncio.run(delivery.deliver_share(svc, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
+    slot = svc.inflight["s1"]
+    asyncio.run(delivery.handle_slot_deadline(svc, slot, NOW + timedelta(minutes=15)))
+    assert slot.terminal == "direct"
+    assert len(wired.sent) == 1
 
 
 def test_direct_send_failed_abandons(wired, patch_db, patch_cfg, monkeypatch):

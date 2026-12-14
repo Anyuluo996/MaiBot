@@ -6004,6 +6004,12 @@ class InterestShareConfig(ConfigBase):
     planner_abandon_backoff_hours: float = Field(default=12.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'planner 放弃退避（小时）', 'en_US': 'Abandon backoff (h)', 'ja_JP': '断念バックオフ（時間）'}})
     """planner 放弃/消费窗超时后该话题多久内不再尝试分享。"""
 
+    share_floor_silence_minutes: float = Field(default=5.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '直发前静默复核窗（分钟）', 'en_US': 'Floor recheck silence (min)', 'ja_JP': '直前静寂再確認（分）'}})
+    """消费窗到期/直发前的静默复核窗：该时长内出现过群友消息视为对话进行中，bot 让位（floor_taken）。"""
+
+    share_floor_backoff_minutes: float = Field(default=30.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '楼层让位退避（分钟）', 'en_US': 'Floor-yield backoff (min)', 'ja_JP': '譲位バックオフ（分）'}})
+    """floor_taken 是时机错失而非内容失败，短退避尽快跟随下一个静默窗；内容性失败仍走 planner 放弃退避。"""
+
     direct_fallback_streak_limit: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '直发降级连败上限', 'en_US': 'Direct fallback streak limit', 'ja_JP': '直送連敗上限'}})
     """连续多少次直发降级后该流当日停分享（频率=0 opt-in 直发不计数）。"""
 
