@@ -1,6 +1,5 @@
 """规范合规（AGENTS.md + 设计 §5）：会话 ID/净化四字段/错误暴露/URL 不进 prompt。"""
 
-import ast
 import io
 from pathlib import Path
 
@@ -46,6 +45,7 @@ def test_url_never_in_share_card():
     fact = {"bucket": "time", "text": "12-14 20:00 开赛", "source_url": "http://secret.example/x"}
     card = delivery.build_share_card(FakeTopic(), fact, datetime(2026, 12, 12, 16, 0, 0))
     assert "secret.example" not in card and "http" not in card  # URL 永不进 prompt 载荷
+    assert "时效核查" in card and "2026-12-12" in card  # 时效核查行携带今日日期
 
 
 def test_errors_surface_in_enrich(patch_db, patch_cfg, monkeypatch):

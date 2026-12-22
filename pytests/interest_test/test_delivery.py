@@ -1,7 +1,6 @@
 """投递与记账（设计 §4.4）：锚定/槽位/悲观预扣/取消防双发/直发降级。"""
 
 import asyncio
-import sys
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -73,7 +72,6 @@ def wired(monkeypatch, patch_db, patch_cfg):
 
 
 def test_share_card_wrapped(patch_db, patch_cfg):
-    from src.chat.interest.constants import SOURCE_KIND
     topic = make_topic("s1", dossier=DOSSIER, now=NOW)
     card = delivery.build_share_card(ledger.get_topic(topic.id), FACT, NOW)
     assert card.startswith("<interest_share_card") and card.endswith("</interest_share_card>")
@@ -127,12 +125,14 @@ def test_freq_zero_optin_direct_no_streak(wired, patch_db, patch_cfg, monkeypatc
     monkeypatch.setattr(ucfg.ChatConfigUtils, "get_talk_value", lambda sid, is_group_chat=None: 0.0)
     topic = make_topic("s1", dossier=DOSSIER, now=NOW)
     full = service_module.InterestService()
-    _stub_direct_llm(monkeypatch)
+    prompts: list = []
+    _stub_direct_llm(monkeypatch, prompts)
     ok = asyncio.run(delivery.deliver_share(
         full, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
     assert ok and full.inflight == {}  # opt-in 纯直发：不占槽位不入队
     assert wired.runtime.enqueued == []
     assert len(wired.sent) == 1
+    assert any("今天是 2026-12-12" in p and "信息时点不确定" in p and "回顾" in p for p in prompts)  # 组稿带时效口径
     assert ledger.consumed_bucket_texts(ledger.get_topic(topic.id))  # 发送成功已落账
     from src.chat.interest.clock import ledger_day
     today = str(ledger_day(NOW))
@@ -222,7 +222,6 @@ def test_deadline_cancel_then_direct(wired, patch_db, patch_cfg, monkeypatch):
     topic = make_topic("s1", dossier=DOSSIER, now=NOW)
     svc = service_module.InterestService()
     asyncio.run(delivery.deliver_share(svc, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
-    singleton = service_module.interest_service
     slot = svc.inflight["s1"]
 
     def no_human(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
@@ -234,7 +233,6 @@ def test_deadline_cancel_then_direct(wired, patch_db, patch_cfg, monkeypatch):
     assert wired.runtime.cancelled == [slot.task_id]  # 直发前必 cancel（防双发）
     assert len(wired.sent) == 1  # replyer_lite 文本已直发
     assert slot.terminal == "direct"
-    from src.chat.interest.clock import ledger_day
     state = ledger.get_stream_state("s1")
     assert state.direct_fallback_streak == 1
 
@@ -260,65 +258,7 @@ def test_cancel_fail_abandons(wired, patch_db, patch_cfg, monkeypatch):
     assert reloaded.share_backoff_until is not None  # 12h 退避
 
 
-def test_floor_taken_abandons(wired, patch_db, patch_cfg, monkeypatch):
-    topic = make_topic("s1", dossier=DOSSIER, now=NOW)
-    svc = service_module.InterestService()
-    asyncio.run(delivery.deliver_share(svc, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
-    slot = svc.inflight["s1"]
 
-    def human_took_floor(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
-        return [SimpleNamespace()] if filter_mai else []
-
-    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", human_took_floor)
-    asyncio.run(delivery.handle_slot_deadline(svc, slot, NOW + timedelta(minutes=15)))
-    assert slot.terminal == "abandoned"
-    assert wired.runtime.cancelled == [slot.task_id]  # 让位前先撤强制回合（防迟到消费打断进行中对话）
-    reloaded = ledger.get_topic(topic.id)
-    assert reloaded.share_backoff_until is not None
-    # floor_taken 是时机错失：短退避（默认 30min），不是 planner 放弃的 12h
-    expected = NOW + timedelta(minutes=15 + 30)
-    assert abs((reloaded.share_backoff_until - expected).total_seconds()) < 1
-
-
-def test_floor_recheck_window_is_short(wired, patch_db, patch_cfg, monkeypatch):
-    """floor 复核只回看 share_floor_silence_minutes（默认 5min），不是整个消费窗。"""
-    captured = {}
-
-    def capture_window(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
-        captured["start"] = datetime.fromtimestamp(start_time)
-        captured["end"] = datetime.fromtimestamp(end_time)
-        captured["mai"] = filter_mai
-        return [SimpleNamespace()] if filter_mai else []
-
-    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", capture_window)
-    topic = make_topic("s1", dossier=DOSSIER, now=NOW)
-    svc = service_module.InterestService()
-    asyncio.run(delivery.deliver_share(svc, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
-    slot = svc.inflight["s1"]
-    asyncio.run(delivery.handle_slot_deadline(svc, slot, NOW + timedelta(minutes=15)))
-    assert captured["mai"] is True
-    assert captured["start"] == NOW + timedelta(minutes=10)  # 15min 处复核，只回看 5min
-    assert captured["end"] == NOW + timedelta(minutes=15)
-
-
-def test_old_human_message_does_not_take_floor(wired, patch_db, patch_cfg, monkeypatch):
-    """人类 10min 前接话但复核窗（5min）内静默 → 不让位，直发照常。"""
-    spoke_at = NOW + timedelta(minutes=5)  # deadline（NOW+15）前 10 分钟
-
-    def human_only_in_old_window(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
-        if filter_mai and start_time <= spoke_at.timestamp() <= end_time:
-            return [SimpleNamespace()]
-        return []
-
-    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", human_only_in_old_window)
-    _stub_direct_llm(monkeypatch)
-    topic = make_topic("s1", dossier=DOSSIER, now=NOW)
-    svc = service_module.InterestService()
-    asyncio.run(delivery.deliver_share(svc, "s1", ledger.get_topic(topic.id), FACT["bucket"], FACT, NOW))
-    slot = svc.inflight["s1"]
-    asyncio.run(delivery.handle_slot_deadline(svc, slot, NOW + timedelta(minutes=15)))
-    assert slot.terminal == "direct"
-    assert len(wired.sent) == 1
 
 
 def test_direct_send_failed_abandons(wired, patch_db, patch_cfg, monkeypatch):
@@ -368,10 +308,12 @@ def test_runtime_vanished_abandons(patch_db, patch_cfg, monkeypatch):
     assert slot.terminal == "abandoned"
 
 
-def _stub_direct_llm(monkeypatch):
+def _stub_direct_llm(monkeypatch, prompts=None):
     import src.services.llm_service as llm_service_module
 
     async def fake_llm(request):
+        if prompts is not None:
+            prompts.append(request.prompt)
         return SimpleNamespace(success=True, completion=SimpleNamespace(response="对了那场比赛 12-14 打，记得看"), error=None)
 
     monkeypatch.setattr(llm_service_module, "generate", fake_llm)

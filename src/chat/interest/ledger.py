@@ -7,13 +7,16 @@
 import hashlib
 import json
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Dict, List, Optional, Tuple
 
 from sqlmodel import select
 
+from . import journal
 from .clock import ledger_day
 from .constants import (
+    AS_OF_FORMAT,
+    DATE_REQUIRED_BUCKETS,
     EXPIRED_ROW_RETENTION_DAYS,
     FACT_BUCKETS,
     SEARCH_RECENT_WINDOW_SECONDS,
@@ -81,8 +84,27 @@ def _text_hash(text: str) -> str:
     return hashlib.sha1((text or "").encode("utf-8")).hexdigest()
 
 
-def _unconsumed_rotation_bucket(topic: InterestTopic) -> Optional[Tuple[str, Dict]]:
-    """角度轮换取未消费 bucket；「新 fact」判定 = text hash 与该 bucket 已消费集合均不同。"""
+def parse_as_of(value: str) -> Optional[date]:
+    """fact.as_of 严格 YYYY-MM-DD 解析（取前 10 字符）；非法/缺失返回 None。"""
+    text = (value or "").strip()[:10]
+    try:
+        return datetime.strptime(text, AS_OF_FORMAT).date()
+    except ValueError:
+        return None
+
+
+def fact_is_stale(fact: Dict, now: datetime, max_age_days: float) -> bool:
+    """fact 时效判定：as_of 距今超过 max_age_days 过时；新闻类 bucket 缺可解析 as_of
+    一律按过时（fail-closed，等例行刷新重覆盖）；trivia/other 无日期属常青知识不判过时。
+    生产实锤：无限暖暖话题曾把 as_of=2026-11-11 的知乎讨论在 12-17 当新闻分享。"""
+    as_of = parse_as_of(str(fact.get("as_of", "")))
+    if as_of is None:
+        return str(fact.get("bucket", "")) in DATE_REQUIRED_BUCKETS
+    return (now.date() - as_of).days > max_age_days
+
+
+def _unconsumed_rotation_bucket(topic: InterestTopic, cfg: InterestShareConfig, now: datetime) -> Optional[Tuple[str, Dict]]:
+    """角度轮换取未消费且未过时的 bucket；「新 fact」判定 = text hash 与该 bucket 已消费集合均不同。"""
     consumed_pairs = {
         (entry.get("bucket", ""), entry.get("hash", ""))
         for entry in consumed_bucket_texts(topic)
@@ -92,6 +114,8 @@ def _unconsumed_rotation_bucket(topic: InterestTopic) -> Optional[Tuple[str, Dic
             if fact.get("bucket") != bucket:
                 continue
             if (bucket, _text_hash(str(fact.get("text", "")))) in consumed_pairs:
+                continue
+            if fact_is_stale(fact, now, cfg.fact_max_age_days):
                 continue
             return bucket, fact
     return None
@@ -212,6 +236,18 @@ def apply_extract_delta(session_id: str, topics_payload: List[Dict], now: dateti
                         revived = True
                         break
             if target is None:
+                # 入池门槛（防低质话题挤占搜索预算）：新建必须有可搜索 keywords 与上下文
+                # summary；merge 不受限（老话题 bump seen 不依赖两者）
+                if not keywords or not summary:
+                    logger.info(
+                        f"{LOG_TAG} 话题入池拦截（keywords/summary 缺失）: stream={session_id} "
+                        f"title={title} keywords={bool(keywords)} summary={bool(summary)}"
+                    )
+                    journal.record(
+                        "topic_rejected", session_id, title=title,
+                        reason="keywords_empty" if not keywords else "summary_empty",
+                    )
+                    continue
                 row = InterestTopic(
                     id=f"it_{uuid.uuid4().hex[:12]}",
                     chat_id=session_id,
@@ -226,6 +262,7 @@ def apply_extract_delta(session_id: str, topics_payload: List[Dict], now: dateti
                 )
                 session.add(row)
                 rows.append(row)
+                journal.record("topic_created", session_id, topic_id=row.id, title=title, category=category)
                 created += 1
                 continue
 
@@ -399,8 +436,9 @@ def set_search_backoff(topic_id: str, count: int, next_at: Optional[datetime], n
 def pick_share_candidate(session_id: str, cfg: InterestShareConfig, now: datetime) -> Optional[Tuple[InterestTopic, str, Dict]]:
     """按排序选一个可分享话题，返回 (topic, bucket, fact) 或 None。
 
-    ledger 级门：dossier 就绪、confidence ≥ medium、未消费 bucket（新 fact 规则）、
-    share_backoff_until、话题新鲜度。排序：longterm 优先 > last_seen 降序 > 无响应优先。
+    ledger 级门：dossier 就绪、confidence ≥ medium、未消费且未过时 bucket（新 fact 规则 +
+    fact_max_age_days 时效门）、share_backoff_until、话题新鲜度。排序：longterm 优先 >
+    last_seen 降序 > 无响应优先。
     """
     with get_db_session() as session:
         rows = session.exec(
@@ -424,7 +462,7 @@ def pick_share_candidate(session_id: str, cfg: InterestShareConfig, now: datetim
             continue
         if dossier_confidence(row) not in ("high", "medium"):
             continue
-        hit = _unconsumed_rotation_bucket(row)
+        hit = _unconsumed_rotation_bucket(row, cfg, now)
         if hit is None:
             continue
         eligible.append((row, hit[0], hit[1]))

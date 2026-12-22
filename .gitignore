@@ -1,6 +1,10 @@
 data/
 /host/
 /bots/
+# 本地调试/探针/备份产物（含敏感凭据残留风险，禁止入库）
+/tmp_probe/
+/backups/
+/patches/
 # Local roleplay benchmark data
 tools/roleplay_benchmark/
 tools/roleplay_benchmark/data/agent_scores.json

@@ -4,7 +4,6 @@ import json
 from datetime import datetime, timedelta
 
 from src.chat.interest import ledger
-from src.chat.interest.constants import DAY_BOUNDARY_SHIFT_HOURS
 from conftest import make_topic
 
 NOW = datetime(2026, 12, 12, 10, 0, 0)
@@ -22,6 +21,24 @@ def test_create_candidate(patch_db, cfg):
     assert row.id.startswith("it_")
     assert row.status == "candidate"
     assert row.chat_id == "s1"
+
+
+def test_new_topic_requires_keywords_and_summary(patch_db, cfg):
+    """入池门槛：新建必须有可搜索 keywords 与上下文 summary，缺失拦截不落库。"""
+    created, _ = ledger.apply_extract_delta(
+        "s1", [{"title": "无搜索词", "category": "game", "keywords": [],
+                "context_summary": "有上下文"}], NOW,
+    )
+    assert created == 0  # keywords 空 → 拦截
+    created, _ = ledger.apply_extract_delta(
+        "s1", [{"title": "无上下文", "category": "game", "keywords": ["a", "b"]}], NOW,
+    )
+    assert created == 0  # summary 缺失 → 拦截
+    created, _ = ledger.apply_extract_delta(
+        "s1", [{"title": "齐全话题", "category": "game", "keywords": ["a", "b"],
+                "context_summary": "上下文完整"}], NOW,
+    )
+    assert created == 1
 
 
 def test_category_enum_reject(patch_db, cfg):
@@ -49,7 +66,7 @@ def test_summary_sanitized(patch_db, cfg):
 
 
 def test_same_day_bump(patch_db, cfg):
-    ledger.apply_extract_delta("s1", [{"title": "某比赛", "category": "match", "keywords": ["a", "b"]}], NOW)
+    ledger.apply_extract_delta("s1", [{"title": "某比赛", "category": "match", "keywords": ["a", "b"], "context_summary": "群友在聊比赛"}], NOW)
     created, merged = ledger.apply_extract_delta(
         "s1", [{"title": "别的名字", "category": "match", "keywords": ["a", "b"]}], NOW + timedelta(hours=2)
     )
@@ -60,7 +77,7 @@ def test_same_day_bump(patch_db, cfg):
 
 
 def test_cross_day_bump(patch_db, cfg):
-    ledger.apply_extract_delta("s1", [{"title": "某比赛", "category": "match", "keywords": ["a", "b"]}], NOW)
+    ledger.apply_extract_delta("s1", [{"title": "某比赛", "category": "match", "keywords": ["a", "b"], "context_summary": "群友在聊比赛"}], NOW)
     _, merged = ledger.apply_extract_delta(
         "s1", [{"title": "某比赛", "category": "match", "keywords": ["a", "b"]}], NOW + timedelta(days=1, hours=20)
     )
@@ -69,7 +86,7 @@ def test_cross_day_bump(patch_db, cfg):
 
 
 def test_similarity_merge(patch_db, cfg):
-    ledger.apply_extract_delta("s1", [{"title": "冠军联赛", "category": "match", "keywords": ["联赛", "决赛", "赛程"]}], NOW)
+    ledger.apply_extract_delta("s1", [{"title": "冠军联赛", "category": "match", "keywords": ["联赛", "决赛", "赛程"], "context_summary": "群友在聊联赛"}], NOW)
     created, merged = ledger.apply_extract_delta(
         "s1", [{"title": "完全不同标题", "category": "match", "keywords": ["决赛", "赛程", "新词"]}], NOW
     )

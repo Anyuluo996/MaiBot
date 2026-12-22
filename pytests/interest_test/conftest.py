@@ -14,6 +14,7 @@ from sqlalchemy import create_engine
 from sqlmodel import Session, SQLModel
 
 import src.chat.interest.clock as interest_clock
+import src.chat.interest.journal as interest_journal
 import src.chat.interest.ledger as interest_ledger
 import src.chat.interest.service as interest_service_module
 from src.common.database.database_model import InterestStreamState, InterestTopic  # noqa: F401 注册表
@@ -73,6 +74,14 @@ def fresh_service() -> "interest_service_module.InterestService":
 
 
 @pytest.fixture(autouse=True)
+def journal_path(tmp_path, monkeypatch):
+    """事件账本重定向到 tmp：测试零写真实 data/ 目录；返回路径供断言读取。"""
+    path = str(tmp_path / "interest_events.jsonl")
+    monkeypatch.setattr(interest_journal, "JOURNAL_PATH", path)
+    return path
+
+
+@pytest.fixture(autouse=True)
 def _reset_singleton():
     """防单例串状态。"""
     singleton = interest_service_module.interest_service
@@ -84,6 +93,15 @@ def _reset_singleton():
     inflight.clear()
     singleton.postshare.clear()
     singleton.enrich_inflight.clear()
+
+
+def read_journal(path: str) -> list:
+    """读账本全部事件行（JSON 解码；文件不存在返回空列表）。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except OSError:
+        return []
 
 
 def make_stream(session_id: str) -> None:

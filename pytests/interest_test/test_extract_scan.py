@@ -10,7 +10,7 @@ import src.chat.interest.extractor as extractor
 import src.services.llm_service as llm_service_module
 import src.services.message_service as message_service_module
 from src.chat.interest import ledger
-from conftest import make_stream
+from conftest import make_stream, make_topic, read_journal
 
 NOW = datetime(2026, 12, 12, 10, 0, 0)
 
@@ -164,3 +164,75 @@ def test_no_signal_no_extract(patch_db, cfg, monkeypatch):
     from sqlmodel import select
     with ledger.get_db_session() as session:
         assert session.exec(select(ledger.InterestTopic)).all() == []
+
+
+def test_new_topic_requires_keywords(patch_db, cfg, monkeypatch, journal_path):
+    """入池门槛：新建缺 keywords 拦截入池（防低质话题挤占搜索预算）。"""
+    make_stream("s1")
+    _stub_llm(monkeypatch, response=(
+        '{"topics": [{"title": "无关键词话题", "category": "match", "keywords": [], "context_summary": "s"}]}'
+    ))
+    _stub_chat(monkeypatch, messages=[SimpleNamespace(timestamp=NOW - timedelta(minutes=5))])
+    service = SimpleNamespace(get_config=lambda: cfg)
+    asyncio.run(extractor.run_extract_stage(service, NOW))
+    from sqlmodel import select
+    with ledger.get_db_session() as session:
+        assert session.exec(select(ledger.InterestTopic)).all() == []
+    rejected = [e for e in read_journal(journal_path) if e["kind"] == "topic_rejected"]
+    assert rejected and rejected[0]["reason"] == "keywords_empty"
+
+
+def test_new_topic_requires_summary(patch_db, cfg, monkeypatch, journal_path):
+    """入池门槛：新建缺 context_summary 同样拦截；有 summary 时正常入池。"""
+    make_stream("s1")
+    _stub_llm(monkeypatch, response=(
+        '{"topics": ['
+        '{"title": "缺摘要话题", "category": "game", "keywords": ["k1", "k2"], "context_summary": ""},'
+        '{"title": "完整话题", "category": "game", "keywords": ["k1", "k2"], "context_summary": "有摘要"}'
+        ']}'
+    ))
+    _stub_chat(monkeypatch, messages=[SimpleNamespace(timestamp=NOW - timedelta(minutes=5))])
+    service = SimpleNamespace(get_config=lambda: cfg)
+    asyncio.run(extractor.run_extract_stage(service, NOW))
+    from sqlmodel import select
+    with ledger.get_db_session() as session:
+        rows = session.exec(select(ledger.InterestTopic)).all()
+    assert [r.title for r in rows] == ["完整话题"]
+    rejected = [e for e in read_journal(journal_path) if e["kind"] == "topic_rejected"]
+    assert rejected and rejected[0]["reason"] == "summary_empty"
+
+
+def test_extract_topic_cap(patch_db, cfg, monkeypatch, journal_path):
+    """入池门槛：单次提取最多入池 5 话题（输出顺序即信号强度排序，超额截断）。"""
+    make_stream("s1")
+    topics = ",".join(
+        f'{{"title": "话题{i}", "category": "game", "keywords": ["词{i}"], "context_summary": "摘要{i}"}}'
+        for i in range(7)
+    )
+    _stub_llm(monkeypatch, response='{"topics": [' + topics + "]}")
+    _stub_chat(monkeypatch, messages=[SimpleNamespace(timestamp=NOW - timedelta(minutes=5))])
+    service = SimpleNamespace(get_config=lambda: cfg)
+    asyncio.run(extractor.run_extract_stage(service, NOW))
+    from sqlmodel import select
+    with ledger.get_db_session() as session:
+        rows = session.exec(select(ledger.InterestTopic)).all()
+    assert [r.title for r in rows] == [f"话题{i}" for i in range(5)]  # 保序截断
+    created = [e for e in read_journal(journal_path) if e["kind"] == "topic_created"]
+    assert len(created) == 5
+
+
+def test_merge_bypasses_entry_gate(patch_db, cfg, monkeypatch, journal_path):
+    """merge 不受入池门槛限制：老话题 bump seen 不依赖 keywords/summary。"""
+    make_stream("s1")
+    make_topic("s1", "某比赛")
+    _stub_llm(monkeypatch, response=(
+        '{"topics": [{"title": "某比赛", "category": "match"}]}'
+    ))
+    _stub_chat(monkeypatch, messages=[SimpleNamespace(timestamp=NOW - timedelta(minutes=5))])
+    service = SimpleNamespace(get_config=lambda: cfg)
+    asyncio.run(extractor.run_extract_stage(service, NOW))
+    from sqlmodel import select
+    with ledger.get_db_session() as session:
+        rows = session.exec(select(ledger.InterestTopic)).all()
+    assert len(rows) == 1  # 合并而非新建/拒绝
+    assert not [e for e in read_journal(journal_path) if e["kind"] == "topic_rejected"]

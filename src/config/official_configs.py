@@ -5935,7 +5935,7 @@ class PluginRuntimeConfig(ConfigBase):
 class InterestShareConfig(ConfigBase):
     """兴趣分享（内容驱动主动消息）配置，docs/内容驱动主动消息-设计方案.md。
 
-    从群聊提取兴趣话题 -> 搜索增强档案 -> 群静默时主动分享 -> 多天重复提取转长期画像。
+    从群聊提取兴趣话题 -> 搜索增强档案 -> LLM 价值判定通过时主动分享 -> 多天重复提取转长期画像。
     全部开关默认关闭，灰度 opt-in。
     """
 
@@ -5968,11 +5968,11 @@ class InterestShareConfig(ConfigBase):
     extract_llm_task: str = Field(default='memory', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '提取任务池', 'en_US': 'Extract LLM task', 'ja_JP': '抽出タスク'}})
     """话题提取使用的模型任务池名。"""
 
-    search_daily_budget: int = Field(default=30, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '日搜索预算', 'en_US': 'Daily search budget', 'ja_JP': '日次検索予算'}})
-    """全局每天 web_search 调用上限。"""
+    search_daily_budget: int = Field(default=100, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '日搜索预算', 'en_US': 'Daily search budget', 'ja_JP': '日次検索予算'}})
+    """全局每天 web_search 调用上限；与消化预算 1:1 消耗，须与 digest_daily_budget 同步调整。"""
 
-    digest_daily_budget: int = Field(default=30, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '日消化预算', 'en_US': 'Daily digest budget', 'ja_JP': '日次消化予算'}})
-    """全局每天搜索结果消化 LLM 调用上限。"""
+    digest_daily_budget: int = Field(default=100, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '日消化预算', 'en_US': 'Daily digest budget', 'ja_JP': '日次消化予算'}})
+    """全局每天搜索结果消化 LLM 调用上限；实际消化量同时受 search_daily_budget 钳制。"""
 
     digest_llm_task: str = Field(default='utils', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '消化任务池', 'en_US': 'Digest LLM task', 'ja_JP': '消化タスク'}})
     """搜索结果消化使用的模型任务池名。"""
@@ -5983,8 +5983,8 @@ class InterestShareConfig(ConfigBase):
     share_fresh_hours: float = Field(default=6.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '分享前档案新鲜度（小时）', 'en_US': 'Share freshness (h)', 'ja_JP': 'シェア前鮮度（時間）'}})
     """即将分享但档案距上次搜索超过该时长时先刷新再分享。"""
 
-    silence_threshold_minutes: float = Field(default=45.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '静默阈值（分钟）', 'en_US': 'Silence threshold (min)', 'ja_JP': '静寂しきい値（分）'}})
-    """流内最近一条消息（含 bot）距今超过该时长才允许主动分享；对话进行中绝不插入。"""
+    fact_max_age_days: float = Field(default=14.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '档案事实时效上限（天）', 'en_US': 'Fact max age (days)', 'ja_JP': '事実鮮度上限（日）'}})
+    """fact.as_of 距今超过该天数不再分享；time/result/performance 缺可判定 as_of 一律按过时（fail-closed），trivia/other 无日期视为常青知识。"""
 
     share_event_lead_minutes: float = Field(default=120.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '赛前卡提前量（分钟）', 'en_US': 'Event lead (min)', 'ja_JP': 'イベント前リード（分）'}})
     """未来事件到点前多少分钟尝试分享预告（P1 投递面）。"""
@@ -6003,12 +6003,6 @@ class InterestShareConfig(ConfigBase):
 
     planner_abandon_backoff_hours: float = Field(default=12.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'planner 放弃退避（小时）', 'en_US': 'Abandon backoff (h)', 'ja_JP': '断念バックオフ（時間）'}})
     """planner 放弃/消费窗超时后该话题多久内不再尝试分享。"""
-
-    share_floor_silence_minutes: float = Field(default=5.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '直发前静默复核窗（分钟）', 'en_US': 'Floor recheck silence (min)', 'ja_JP': '直前静寂再確認（分）'}})
-    """消费窗到期/直发前的静默复核窗：该时长内出现过群友消息视为对话进行中，bot 让位（floor_taken）。"""
-
-    share_floor_backoff_minutes: float = Field(default=30.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '楼层让位退避（分钟）', 'en_US': 'Floor-yield backoff (min)', 'ja_JP': '譲位バックオフ（分）'}})
-    """floor_taken 是时机错失而非内容失败，短退避尽快跟随下一个静默窗；内容性失败仍走 planner 放弃退避。"""
 
     direct_fallback_streak_limit: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '直发降级连败上限', 'en_US': 'Direct fallback streak limit', 'ja_JP': '直送連敗上限'}})
     """连续多少次直发降级后该流当日停分享（频率=0 opt-in 直发不计数）。"""
@@ -6031,13 +6025,13 @@ class InterestShareConfig(ConfigBase):
     share_cooldown_hours: float = Field(default=6.0, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '流级分享冷却（小时）', 'en_US': 'Share cooldown (h)', 'ja_JP': 'シェア冷却（時間）'}})
     """同流两次主动分享（含 scheduler 插件发言共账）的最短间隔。"""
 
-    daily_share_cap_per_stream: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '流级日分享配额', 'en_US': 'Per-stream daily share cap', 'ja_JP': 'ストリーム毎日シェア上限'}})
+    daily_share_cap_per_stream: int = Field(default=1, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '流级日分享配额', 'en_US': 'Per-stream daily share cap', 'ja_JP': 'ストリーム毎日シェア上限'}})
     """单流每天最多主动分享几条；超限当日不再分享，话题不惩罚。"""
 
-    daily_share_cap_global: int = Field(default=10, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '全局日分享配额', 'en_US': 'Global daily share cap', 'ja_JP': '全体日次シェア上限'}})
-    """全局每天主动分享上限。"""
+    daily_share_cap_global: int = Field(default=2, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '全局日分享配额', 'en_US': 'Global daily share cap', 'ja_JP': '全体日次シェア上限'}})
+    """全局每天主动分享上限；发送时机不做静默判断，由价值判定决定发不发，该配额兜底总量。"""
 
-    daily_share_global_per_stream_max: int = Field(default=3, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '单流全局占用上限', 'en_US': 'Per-stream global cap', 'ja_JP': 'ストリーム毎全体上限'}})
+    daily_share_global_per_stream_max: int = Field(default=1, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '单流全局占用上限', 'en_US': 'Per-stream global cap', 'ja_JP': 'ストリーム毎全体上限'}})
     """软公平：单流每天最多占全局配额几条，防少数活跃流吃光。"""
 
     quiet_hours: str = Field(default='01:00-08:00', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '静默时段', 'en_US': 'Quiet hours', 'ja_JP': '静寂時間'}})
@@ -6059,13 +6053,13 @@ class InterestShareConfig(ConfigBase):
     """每流注入 planner 的长期话题数上限（P1 画像注入面）。"""
 
     timing_judge_enabled: bool = Field(
-        default=False,
-        json_schema_extra={'x-widget': 'switch', 'label': {'zh_CN': '启用 LLM 时机判定', 'en_US': 'Enable timing judge', 'ja_JP': 'タイミング判定を有効化'}},
+        default=True,
+        json_schema_extra={'x-widget': 'switch', 'label': {'zh_CN': '启用分享价值判定', 'en_US': 'Enable share value judge', 'ja_JP': 'シェア価値判定を有効化'}},
     )
-    """静默满足后追加一次轻模型判定「现在说合适吗」。"""
+    """发送前轻模型价值判定：信息密度/质量、与该群兴趣及近期讨论的相关性、插入时机；share=false 时该流短冷却。"""
 
-    timing_judge_llm_task: str = Field(default='fast_model', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '时机判定任务池', 'en_US': 'Timing judge LLM task', 'ja_JP': 'タイミング判定タスク'}})
-    """时机判定使用的模型任务池名。"""
+    timing_judge_llm_task: str = Field(default='fast_model', json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': '价值判定任务池', 'en_US': 'Value judge LLM task', 'ja_JP': '価値判定タスク'}})
+    """价值判定使用的模型任务池名。"""
 
     candidate_ttl_days: int = Field(default=7, json_schema_extra={'x-widget': 'input', 'label': {'zh_CN': 'candidate 过期天数', 'en_US': 'Candidate TTL (days)', 'ja_JP': '候補TTL（日）'}})
     """candidate 连续 N 天无再提及转 expired。"""

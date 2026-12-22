@@ -1,4 +1,8 @@
-"""分享调度硬规则（设计 §4.3）：静默/冷却/配额/quiet hours/新鲜度/时机判定。"""
+"""分享调度硬规则（设计 §4.3）：活跃度门/冷却/配额/quiet hours/新鲜度/价值判定。
+
+8.17.3 起不再做群聊静默判断：发送时机由价值判定（_timing_judge_ok）按内容相关性与
+插入时机自主决定，近期有消息不再阻断调度。
+"""
 
 import asyncio
 from datetime import datetime, timedelta
@@ -15,10 +19,10 @@ NOW = datetime(2026, 12, 12, 16, 0, 0)
 
 DOSSIER = {
     "facts": [
-        {"bucket": "time", "text": "下场比赛 2026-12-14 20:00 vs y", "source_url": "u"},
-        {"bucket": "result", "text": "上一场 2:1 胜", "source_url": "u"},
-        {"bucket": "performance", "text": "选手 zz 近 3 场场均 25 分", "source_url": "u"},
-        {"bucket": "trivia", "text": "队内趣事一则", "source_url": "u"},
+        {"bucket": "time", "text": "下场比赛 2026-12-14 20:00 vs y", "source_url": "u", "as_of": "2026-12-12"},
+        {"bucket": "result", "text": "上一场 2:1 胜", "source_url": "u", "as_of": "2026-12-11"},
+        {"bucket": "performance", "text": "选手 zz 近 3 场场均 25 分", "source_url": "u", "as_of": "2026-12-12"},
+        {"bucket": "trivia", "text": "队内趣事一则", "source_url": "u"},  # 无日期常青知识
     ],
     "confidence": "high",
     "last_searched_at": NOW.isoformat(),
@@ -30,26 +34,25 @@ def svc(patch_db, patch_cfg):
     return service_module.InterestService()
 
 
-def _patch_msgs(monkeypatch, human_in_3d=True, recent_any=False):
-    """活跃门（filter_mai，3 天窗）与静默窗（全账号，45min 窗）分别桩定。"""
+def _patch_msgs(monkeypatch, human_in_3d=True):
+    """活跃门（filter_mai，3 天窗）桩定；静默窗已移除，调度期仅此一处查消息。"""
     def fake_by_time(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
-        if filter_mai:
-            return [SimpleNamespace()] if human_in_3d else []
-        return [SimpleNamespace()] if recent_any else []
+        return [SimpleNamespace()] if human_in_3d else []
 
     monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", fake_by_time)
 
 
-def test_silence_required(svc, monkeypatch, patch_db, patch_cfg):
+def test_recent_activity_not_blocking(svc, monkeypatch, patch_db, patch_cfg):
+    """流内刚有消息（对话进行中）不再阻断调度——静默门已移除，时机交价值判定。"""
     make_topic("s1", dossier=DOSSIER, now=NOW)
-    _patch_msgs(monkeypatch, recent_any=True)  # 流内有近期消息（含 bot）→ 未静默
-    assert asyncio.run(svc._stream_share_blocked("s1", patch_cfg, NOW, str(NOW.date()))) is True
-
-
-def test_silence_met(svc, monkeypatch, patch_db, patch_cfg):
-    make_topic("s1", dossier=DOSSIER, now=NOW)
-    _patch_msgs(monkeypatch, human_in_3d=True, recent_any=False)
+    _patch_msgs(monkeypatch, human_in_3d=True)
     assert asyncio.run(svc._stream_share_blocked("s1", patch_cfg, NOW, str(NOW.date()))) is False
+
+
+def test_dead_stream_still_blocked(svc, monkeypatch, patch_db, patch_cfg):
+    make_topic("s1", dossier=DOSSIER, now=NOW)
+    _patch_msgs(monkeypatch, human_in_3d=False)  # 死群门：3 天无群友消息仍阻断
+    assert asyncio.run(svc._stream_share_blocked("s1", patch_cfg, NOW, str(NOW.date()))) is True
 
 
 def test_no_dossier_blocks(patch_db, patch_cfg):
@@ -62,12 +65,65 @@ def test_low_confidence_blocks(patch_db, patch_cfg):
     assert ledger.pick_share_candidate("s1", patch_cfg, NOW) is None
 
 
+def test_stale_fact_skipped(patch_db, patch_cfg):
+    """as_of 超 fact_max_age_days 的新闻类 fact 不参与轮换（12-17 分享 11-11 旧闻的生产实锤）。"""
+    dossier = {
+        "facts": [
+            {"bucket": "time", "text": "旧赛程", "source_url": "", "as_of": "2026-11-11"},
+            {"bucket": "result", "text": "旧赛果 2:1", "source_url": "", "as_of": "2026-11-11"},
+            {"bucket": "trivia", "text": "常青趣事", "source_url": ""},
+        ],
+        "confidence": "high",
+    }
+    make_topic("s1", dossier=dossier, now=NOW)
+    picked = ledger.pick_share_candidate("s1", patch_cfg, NOW)
+    assert picked is not None and picked[1] == "trivia"  # 旧闻跳过，常青 bucket 保留
+
+
+def test_news_fact_missing_as_of_not_picked(patch_db, patch_cfg):
+    """新闻类 fact 缺可判定 as_of 按 fail-closed 跳过，不阻断常青 bucket。"""
+    dossier = {
+        "facts": [
+            {"bucket": "result", "text": "无时点赛果", "source_url": ""},
+            {"bucket": "trivia", "text": "常青趣事", "source_url": ""},
+        ],
+        "confidence": "high",
+    }
+    make_topic("s1", dossier=dossier, now=NOW)
+    picked = ledger.pick_share_candidate("s1", patch_cfg, NOW)
+    assert picked is not None and picked[1] == "trivia"
+
+
+def test_all_facts_stale_blocks(patch_db, patch_cfg):
+    dossier = {
+        "facts": [
+            {"bucket": "result", "text": "旧赛果", "source_url": "", "as_of": "2026-11-01"},
+            {"bucket": "trivia", "text": "旧闻趣事", "source_url": "", "as_of": "2026-11-01"},
+        ],
+        "confidence": "high",
+    }
+    make_topic("s1", dossier=dossier, now=NOW)
+    assert ledger.pick_share_candidate("s1", patch_cfg, NOW) is None  # 全过时 → 不分享，等例行刷新
+
+
+def test_fact_max_age_days_knob(patch_db, patch_cfg):
+    dossier = {
+        "facts": [{"bucket": "result", "text": "赛果", "source_url": "", "as_of": "2026-11-22"}],
+        "confidence": "high",
+    }
+    make_topic("s1", dossier=dossier, now=NOW)
+    assert ledger.pick_share_candidate("s1", patch_cfg, NOW) is None  # 20 天 > 默认 14
+    patch_cfg.fact_max_age_days = 30.0
+    picked = ledger.pick_share_candidate("s1", patch_cfg, NOW)
+    assert picked is not None and picked[1] == "result"  # 上限放宽后可分享
+
+
 def test_bucket_rotation(patch_db, patch_cfg):
     consumed = [{"bucket": "time", "hash": __import__("hashlib").sha1(b"hash-x").hexdigest(), "at": NOW.isoformat()}]
     dossier = {
         "facts": [
-            {"bucket": "time", "text": "hash-x", "source_url": ""},
-            {"bucket": "result", "text": "2:1", "source_url": ""},
+            {"bucket": "time", "text": "hash-x", "source_url": "", "as_of": "2026-12-12"},
+            {"bucket": "result", "text": "2:1", "source_url": "", "as_of": "2026-12-11"},
         ],
         "confidence": "high",
     }
@@ -156,6 +212,7 @@ def test_topic_freshness_and_backoff(patch_db, patch_cfg):
 
 
 def test_timing_judge_off_bypass(svc, monkeypatch, patch_db, patch_cfg):
+    patch_cfg.timing_judge_enabled = False  # 8.17.3 起默认 True，关态须显式设
     called = {"n": 0}
 
     async def fake_llm(request):
@@ -165,7 +222,8 @@ def test_timing_judge_off_bypass(svc, monkeypatch, patch_db, patch_cfg):
     import src.services.llm_service as llm_service_module
     monkeypatch.setattr(llm_service_module, "generate", fake_llm)
     topic = make_topic("s1", dossier=DOSSIER, now=NOW)
-    assert asyncio.run(svc._timing_judge_ok("s1", ledger.get_topic(topic.id), NOW)) is True  # 关态旁路
+    fact = {"bucket": "time", "text": "x", "as_of": "2026-12-12"}
+    assert asyncio.run(svc._timing_judge_ok("s1", ledger.get_topic(topic.id), fact, NOW)) is True  # 关态旁路
     assert called["n"] == 0
 
 
@@ -178,7 +236,8 @@ def test_timing_judge_on_called(svc, monkeypatch, patch_db, patch_cfg):
     import src.services.llm_service as llm_service_module
     monkeypatch.setattr(llm_service_module, "generate", fake_llm)
     topic = make_topic("s1", dossier=DOSSIER, now=NOW)
-    assert asyncio.run(svc._timing_judge_ok("s1", ledger.get_topic(topic.id), NOW)) is False
+    fact = {"bucket": "time", "text": "x", "as_of": "2026-12-12"}
+    assert asyncio.run(svc._timing_judge_ok("s1", ledger.get_topic(topic.id), fact, NOW)) is False
 
 
 def test_multi_topic_priority_order(patch_db, patch_cfg):

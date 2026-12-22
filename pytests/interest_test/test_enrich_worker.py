@@ -4,12 +4,11 @@ import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
 
 import src.chat.interest.enrich as enrich
 import src.services.llm_service as llm_service_module
 from src.chat.interest import ledger
-from conftest import make_topic
+from conftest import make_topic, read_journal
 
 NOW = datetime(2026, 12, 12, 10, 0, 0)
 
@@ -62,7 +61,7 @@ def test_digest_parses_facts():
 
 
 def test_digest_bucket_enum_drop():
-    raw = '{"facts": [{"bucket": "alien", "text": "x"}, {"bucket": "result", "text": "2:1"}], "confidence": "high"}'
+    raw = '{"facts": [{"bucket": "alien", "text": "x"}, {"bucket": "result", "text": "2:1", "as_of": "2026-12-11"}], "confidence": "high"}'
     facts, _, _, warnings = enrich.validate_digest(raw)
     assert [f["bucket"] for f in facts] == ["result"]
     assert any("非法 bucket" in w for w in warnings)
@@ -83,6 +82,29 @@ def test_confidence_missing_is_low():
     raw = '{"facts": [{"bucket": "result", "text": "2:1"}]}'
     _, _, confidence, warnings = enrich.validate_digest(raw)
     assert confidence == "low" and warnings  # fail-closed 分享侧
+
+
+def test_digest_news_fact_without_as_of_dropped():
+    # 新闻类 bucket 缺可判定时点 fail-closed 不收录；trivia 无日期属常青知识保留
+    raw = (
+        '{"facts": ['
+        '{"bucket": "result", "text": "旧赛果 2:1"},'
+        '{"bucket": "trivia", "text": "常青趣事"}], "confidence": "high"}'
+    )
+    facts, _, _, warnings = enrich.validate_digest(raw)
+    assert [f["bucket"] for f in facts] == ["trivia"]
+    assert any("无可判定时点" in w for w in warnings)
+
+
+def test_digest_as_of_normalized():
+    raw = (
+        '{"facts": ['
+        '{"bucket": "trivia", "text": "带时间戳的趣事", "as_of": "2026-12-11T08:00:00Z"},'
+        '{"bucket": "trivia", "text": "日期非法的趣事", "as_of": "未知"}], "confidence": "high"}'
+    )
+    facts, _, _, warnings = enrich.validate_digest(raw)
+    assert facts[0]["as_of"] == "2026-12-11"  # 前 10 字符规整为严格日期
+    assert facts[1]["as_of"] == "" and any("as_of 非日期" in w for w in warnings)
 
 
 def test_digest_invalid_json_no_commit(patch_db, cfg, monkeypatch):
@@ -150,7 +172,7 @@ def test_upcoming_event_limit_and_dedup():
 def test_timezone_unregistered_event():
     # digest 层面：无 at 字段/非法来源不登记 —— 由 validate_events 的格式校验兜住（见 unparsable 用例）
     facts, events, _, warnings = enrich.validate_digest(
-        '{"facts": [{"bucket": "time", "text": "开赛时间未定"}], '
+        '{"facts": [{"bucket": "time", "text": "开赛时间未定", "as_of": "2026-12-12"}], '
         '"upcoming_events": [], "confidence": "high"}'
     )
     assert events == [] and facts
@@ -221,6 +243,26 @@ def test_digest_daily_budget(patch_db, cfg, monkeypatch):
     make_topic("s1", now=NOW, dossier={})
     asyncio.run(enrich.run_enrich_stage(_make_service(cfg), NOW))
     assert llm_counter["n"] == 0  # 消化预算独立计数
+
+
+def test_budget_exhausted_midloop_journal_event(patch_db, cfg, monkeypatch, journal_path):
+    """回归（生产 478 期实锤）：循环中途预算耗尽 → budget_exhausted 账本事件。
+
+    旧实现 record_async("budget_exhausted", kind=limited, ...) 与位置参数 kind 撞名，
+    TypeError 炸掉整个 tick 的增强阶段（护栏兜住但当轮零消化）。
+    """
+
+    from src.chat.interest.clock import ledger_day
+    from src.chat.interest.constants import GLOBAL_STATE_KEY
+    today = str(ledger_day(NOW))
+    ledger.add_daily_counter(GLOBAL_STATE_KEY, "search", today, cfg.search_daily_budget - 1)
+    _stub_backend(monkeypatch, ok=True)
+    _stub_llm(monkeypatch)
+    make_topic("s1", "话题甲", now=NOW, dossier={})
+    make_topic("s1", "话题乙", now=NOW, dossier={})
+    asyncio.run(enrich.run_enrich_stage(_make_service(cfg), NOW))
+    events = [e for e in read_journal(journal_path) if e["kind"] == "budget_exhausted"]
+    assert events and events[0]["budget"] == "search" and events[0]["remaining"] == 2
 
 
 def test_refresh_schedule(patch_db, cfg):

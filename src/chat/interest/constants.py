@@ -45,6 +45,9 @@ SHARE_TEXT_SNIPPET_LEN = 10
 EXTRACT_WINDOW_CAP = 200
 """单次提取取数上限，超出推水位余量下轮。"""
 
+MAX_TOPICS_PER_EXTRACT = 5
+"""单次提取最多入池话题数（取 LLM 输出顺序即信号强度前 N），防低质话题挤占搜索预算。"""
+
 WATERMARK_STALE_HOURS = 24.0
 """重启后水位陈旧阈值：超过则推到 now-1h，陈旧增量不回放。"""
 
@@ -70,6 +73,13 @@ ALL_FACT_BUCKETS = ("time", "result", "performance", "trivia", "other")
 """fact.bucket 全枚举（other 仅入档案，不参与轮换）。"""
 
 SHARE_ROTATION_BUCKETS = FACT_BUCKETS
+
+DATE_REQUIRED_BUCKETS = ("time", "result", "performance")
+"""新闻类 bucket：as_of 必填（来源无可判定日期则不收录/不分享，时效 fail-closed）；
+trivia/other 无日期属常青知识，不受此限。"""
+
+AS_OF_FORMAT = "%Y-%m-%d"
+"""fact.as_of 的严格日期格式。"""
 
 EVENT_TIME_FORMAT = "%Y-%m-%d %H:%M"
 """upcoming_events.at 的严格格式。"""

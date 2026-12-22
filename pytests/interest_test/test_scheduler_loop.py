@@ -9,12 +9,13 @@ import pytest
 import src.chat.interest.delivery as delivery
 import src.chat.interest.ledger as ledger
 import src.chat.interest.service as service_module
+import src.services.llm_service as llm_service_module
 import src.services.message_service as message_service_module
 from conftest import make_topic
 
 NOW = datetime(2026, 12, 12, 16, 0, 0)
 
-DOSSIER = {"facts": [{"bucket": "time", "text": "2026-12-14 20:00 开赛", "source_url": "u"}],
+DOSSIER = {"facts": [{"bucket": "time", "text": "2026-12-14 20:00 开赛", "source_url": "u", "as_of": "2026-12-12"}],
            "confidence": "high", "last_searched_at": NOW.isoformat()}
 
 
@@ -83,10 +84,16 @@ def test_max_deliveries_per_tick(patch_db, patch_cfg, monkeypatch):
     make_topic("s3", title="话题三", dossier=DOSSIER, now=NOW)
     monkeypatch.setattr(service_module.extractor, "select_streams", lambda c, n: ["s1", "s2", "s3"])
 
-    def open_stream(sid, start, end, limit=0, limit_mode="latest", filter_mai=False, **kw):
-        return []  # 静默且活跃门通过（无近期消息=静默；但活跃门要求有人类消息→反向桩）
+    # 价值判定默认开（v2.8）：判定链的近期消息查询与 LLM 必须桩掉——套件密闭性
+    # （不触真实库/真实 LLM，_timing_judge_ok 为调用点局部导入，桩打在源模块）
+    monkeypatch.setattr(message_service_module, "get_messages_before_time_in_chat", lambda *a, **k: [])
 
-    # 活跃门需要人类消息、静默需要无消息 → 分窗桩：活跃门查 3 天窗（返回有），静默查 45min 窗（返回无）
+    async def fake_judge_llm(request):
+        return SimpleNamespace(success=True, completion=SimpleNamespace(response='{"share": true, "reason": "ok"}'), error=None)
+
+    monkeypatch.setattr(llm_service_module, "generate", fake_judge_llm)
+
+    # 活跃门（filter_mai=True，3 天窗）返回有群友消息；静默窗已移除，无其他查消息调用方
     def smart_window(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
         window_days = (end_time - start_time) / 86400
         if filter_mai:
@@ -106,8 +113,67 @@ def test_max_deliveries_per_tick(patch_db, patch_cfg, monkeypatch):
     assert len(delivered) == service_module.MAX_DELIVERIES_PER_TICK == 2
 
 
+def test_judge_cooldown_skips_stream(patch_db, patch_cfg, monkeypatch):
+    """流级判定冷却：share=false 后的冷却窗内该流不再 pick/判定/投递。"""
+    make_topic("s1", dossier=DOSSIER, now=NOW)
+    monkeypatch.setattr(service_module.extractor, "select_streams", lambda c, n: ["s1"])
+    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat",
+                        lambda *a, **kw: [SimpleNamespace()])
+    picked = {"n": 0}
+
+    def spy_pick(sid, c, n):
+        picked["n"] += 1
+        return None
+
+    monkeypatch.setattr(ledger, "pick_share_candidate", spy_pick)
+    svc = service_module.InterestService()
+    svc.judge_cooldown["s1"] = NOW + timedelta(minutes=30)
+    asyncio.run(svc._share_stage(NOW))
+    assert picked["n"] == 0  # 冷却窗内直接跳过，不打判定
+    asyncio.run(svc._share_stage(NOW + timedelta(minutes=31)))
+    assert picked["n"] == 1  # 冷却过期恢复
+
+
 def test_quiet_jitter_deterministic():
     v1 = service_module._quiet_jitter_seconds("stream-a")
     v2 = service_module._quiet_jitter_seconds("stream-a")
     assert v1 == v2  # 同流确定性
     assert 0 <= v1 <= service_module.QUIET_JITTER_MAX_MINUTES * 60
+
+
+def test_deliver_fail_sets_judge_cooldown(patch_db, patch_cfg, monkeypatch):
+    """判定放行但投递被挡（频率=0/策略门）→ 流级判定短冷却，防空转重判（v2.9 评审补）。"""
+    make_topic("s1", dossier=DOSSIER, now=NOW)
+    monkeypatch.setattr(service_module.extractor, "select_streams", lambda c, n: ["s1"])
+
+    def smart_window(chat_id, start_time, end_time, limit=0, limit_mode="latest", filter_mai=False, **kw):
+        return [SimpleNamespace()] if filter_mai else []
+
+    monkeypatch.setattr(message_service_module, "get_messages_by_time_in_chat", smart_window)
+    monkeypatch.setattr(message_service_module, "get_messages_before_time_in_chat", lambda *a, **k: [])
+
+    async def fake_judge_llm(request):
+        return SimpleNamespace(success=True, completion=SimpleNamespace(response='{"share": true, "reason": "ok"}'), error=None)
+
+    monkeypatch.setattr(llm_service_module, "generate", fake_judge_llm)
+    deliver_calls = []
+
+    async def fake_deliver(service, sid, topic, bucket, fact, now):
+        deliver_calls.append(sid)
+        return False
+
+    monkeypatch.setattr(service_module.delivery, "deliver_share", fake_deliver)
+    svc = service_module.InterestService()
+    asyncio.run(svc._share_stage(NOW))
+    assert len(deliver_calls) == 1  # 判定放行，投递被挡
+    assert NOW < svc.judge_cooldown["s1"]  # 流级判定冷却已挂
+
+    spy = {"pick": 0}
+
+    def spy_pick(sid, c, n):
+        spy["pick"] += 1
+        return None
+
+    monkeypatch.setattr(ledger, "pick_share_candidate", spy_pick)
+    asyncio.run(svc._share_stage(NOW + timedelta(minutes=1)))
+    assert spy["pick"] == 0  # 冷却内下一拍不进 pick，不重打判定
