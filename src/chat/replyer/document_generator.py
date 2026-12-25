@@ -32,11 +32,10 @@ class DocumentReplyGenerator(MaisakaReplyGenerator):
         stream_id: Optional[str] = None,
         enable_visual_message: bool = False,
         reply_tool_args: Optional[Dict[str, Any]] = None,
-        think_level: int = 1,
         prompt_profile: Optional[str] = None,
     ) -> List[ContextItem]:
         """写作不套用聊天/复古短回复模板，材料和最终输出要求独立传入。"""
-        del chat_history, reply_message, stream_id, enable_visual_message, think_level
+        del chat_history, reply_message, stream_id, enable_visual_message
         reference = self._build_chat_anlyze_message(
             reply_reason, str((reply_tool_args or {}).get("chat_anlyze", "")),
         )

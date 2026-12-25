@@ -1401,6 +1401,19 @@ class AMemorixIntegrationConfig(ConfigBase):
     )
     """是否根据当前聊天印象自然拉起长期记忆"""
 
+    heuristic_memory_query_distill_enabled: bool = Field(
+        default=False,
+        json_schema_extra={
+            "label": {
+                "zh_CN": "群聊召回查询蒸馏",
+                "en_US": "Group recall query distillation",
+                "ja_JP": "グループ検索クエリ蒸留",
+            },
+            "x-widget": "switch",
+        },
+    )
+    """群聊启发式拉起前用轻模型把近窗消息蒸馏为检索查询（对齐私聊印象模式）；失败或超时自动回退原文检索路径"""
+
     heuristic_memory_cross_chat_enabled: bool = Field(
         default=False,
         json_schema_extra={

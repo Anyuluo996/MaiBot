@@ -130,7 +130,6 @@ class ChatReplyPromptMixin:
         expression_habits: str = "",
         reply_requirements: str = "",
         stream_id: Optional[str] = None,
-        think_level: int = 1,
         reply_tool_args: Optional[Dict[str, Any]] = None,
         enable_visual_message: bool = False,
         mai_replier: bool = False,
@@ -187,9 +186,6 @@ class ChatReplyPromptMixin:
                 extra_blocks.append("【额外发送内容参考】\n" + attachment_prompt.strip())
             reply_requirements = "\n\n".join(block for block in extra_blocks if block.strip())
         requested_style = str(args.get("reply_style") or "").strip()
-        # think_level=0 的轻量回复在未指定风格时使用简短表达。
-        if not mai_replier and not requested_style and think_level == 0:
-            requested_style = "简短表达"
         scene_guidance = GROUP_REPLY_GUIDANCE if scene.is_group else PRIVATE_REPLY_GUIDANCE
         guidance_by_style = scene_guidance.get(get_locale(), scene_guidance["zh-CN"])
         reply_guidance = guidance_by_style.get(requested_style, guidance_by_style["正常回复"])

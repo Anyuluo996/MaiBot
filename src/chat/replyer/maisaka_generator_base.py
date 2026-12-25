@@ -431,7 +431,6 @@ class BaseMaisakaReplyGenerator(ChatReplyPromptMixin):
         stream_id: Optional[str] = None,
         enable_visual_message: bool = False,
         reply_tool_args: Optional[Dict[str, Any]] = None,
-        think_level: int = 1,
         prompt_profile: Optional[str] = None,
     ) -> List[ContextItem]:
         profile = prompt_profile or self._resolve_prompt_profile()
@@ -447,7 +446,6 @@ class BaseMaisakaReplyGenerator(ChatReplyPromptMixin):
             stream_id=stream_id,
             enable_visual_message=enable_visual_message,
             reply_tool_args=reply_tool_args,
-            think_level=think_level,
         )
 
     async def _invoke_before_model_request_hook(
@@ -805,7 +803,6 @@ class BaseMaisakaReplyGenerator(ChatReplyPromptMixin):
         reply_message: Optional[SessionMessage] = None,
         resolve_reply_target: Optional[Callable[[], Awaitable[Optional[SessionMessage]]]] = None,
         reply_time_point: Optional[float] = None,
-        think_level: int = 1,
         unknown_words: Optional[List[str]] = None,
         log_reply: bool = True,
         chat_history: Optional[List[LLMContextMessage]] = None,
@@ -1008,7 +1005,6 @@ class BaseMaisakaReplyGenerator(ChatReplyPromptMixin):
                     stream_id=stream_id,
                     enable_visual_message=enable_visual_message,
                     reply_tool_args=prompt_reply_tool_args,
-                    think_level=think_level,
                     prompt_profile=active_prompt_profile,
                 )
                 request_messages = await self._invoke_before_model_request_hook(

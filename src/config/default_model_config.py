@@ -27,6 +27,8 @@ DEFAULT_TASK_CONFIG_TEMPLATES: dict[str, dict[str, Any]] = {
         "selection_strategy": "random",
         "hard_timeout": 120.0,
     },
+    # 规范：memory/utils/fast_model 等结构化任务池禁用 think 模型（extra_params 带 thinking/enable_thinking 的注册项不得入池）。
+    # memory 留空时按 A_MEMORIX_TEXT_TASK_PRIORITY 回退 utils，因此 utils 池同样不得含 think 模型。
     "memory": {
         "model_list": [],
         "max_tokens": 8192,
@@ -34,8 +36,16 @@ DEFAULT_TASK_CONFIG_TEMPLATES: dict[str, dict[str, Any]] = {
         "selection_strategy": "random",
         "hard_timeout": 240.0,
     },
+    # replyer 为非 think 池；think 模型放 replyer_deep（anyul.reply-router 深档按消息复杂度确定性路由，不再随机混池）。
     "replyer": {
-        "model_list": ["deepseek-v4-pro-think", "deepseek-v4-pro-nonthink"],
+        "model_list": ["deepseek-v4-pro-nonthink"],
+        "max_tokens": 8192,
+        "temperature": 1,
+        "selection_strategy": "random",
+        "hard_timeout": 240.0,
+    },
+    "replyer_deep": {
+        "model_list": ["deepseek-v4-pro-think"],
         "max_tokens": 8192,
         "temperature": 1,
         "selection_strategy": "random",

@@ -497,15 +497,16 @@ def test_mai_replier_applies_custom_system_template(
 
 
 @pytest.mark.parametrize("is_group, template", [(True, "reply_group"), (False, "reply_private")])
-@pytest.mark.parametrize("style, think_level, instruction", [
-    ("简短表达", 1, "1-2句短句即可"),
-    ("正常回复", 1, "最好一次对一个话题"),
-    ("长回复", 1, "可以针对问题做出较为详细的评论和说明。"),
-    ("", 0, "1-2句短句即可"),
+@pytest.mark.parametrize("style, instruction", [
+    ("简短表达", "1-2句短句即可"),
+    ("正常回复", "最好一次对一个话题"),
+    ("长回复", "可以针对问题做出较为详细的评论和说明。"),
+    # 未指定风格时落到默认档「正常回复」（think_level=0 短档分支随死参数一并移除）。
+    ("", "最好一次对一个话题"),
 ])
 def test_chat_uses_one_user_template_for_all_lengths(
     replyer, monkeypatch: pytest.MonkeyPatch, is_group: bool, template: str,
-    style: str, think_level: int, instruction: str,
+    style: str, instruction: str,
 ) -> None:
     generator = replyer.generator
     generator.chat_stream.is_group_session = is_group
@@ -515,7 +516,7 @@ def test_chat_uses_one_user_template_for_all_lengths(
     with use_locale("zh-CN"):
         items = generator._build_request_messages(
             chat_history=[], reply_message=None, reply_reason="", prompt_profile="reply",
-            reply_tool_args={"reply_style": style}, think_level=think_level,
+            reply_tool_args={"reply_style": style},
         )
 
     assert [call.args[0] for call in load.call_args_list if call.args[0] == template] == [

@@ -487,6 +487,15 @@ class ModelTaskConfig(ConfigBase):
     )
     """轻量回复任务（anyul.reply-router 的浅档目标）：建议指向快而省的模型/低 max_tokens；留空时 reply-router 的 apply 模式不可用"""
 
+    replyer_deep: TaskConfig = Field(
+        default_factory=TaskConfig,
+        json_schema_extra={
+            "x-widget": "custom",
+            "advanced": True,
+        },
+    )
+    """深度回复任务（anyul.reply-router 的深档目标）：应指向 think 模型池；留空时 reply-router 的深档路由不可用"""
+
     planner: TaskConfig = Field(
         default_factory=TaskConfig,
         json_schema_extra={

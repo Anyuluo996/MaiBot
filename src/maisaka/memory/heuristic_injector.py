@@ -24,6 +24,11 @@ logger = get_logger("maisaka_heuristic_memory")
 HEURISTIC_MEMORY_REFERENCE_MARKER = "【启发式记忆-内部参考】"
 _SOURCE_CHAT_SUMMARY_PREFIX = "chat_summary:"
 _SOURCE_PERSON_FACT_PREFIX = "person_fact:"
+# 群聊召回查询蒸馏的单次轻模型调用预算：蒸馏在 planner 请求构建关键路径上执行，
+# 必须显著小于 planner 钩子超时（6000ms）；超时即放弃蒸馏回退原文检索路径。
+QUERY_DISTILL_TIMEOUT_SECONDS = 1.2
+# 蒸馏查询长度上限：超长查询会稀释语义检索的方向性。
+QUERY_DISTILL_MAX_CHARS = 200
 
 
 @dataclass
@@ -55,6 +60,10 @@ class HeuristicMemoryInjector:
         self._impression_client = LLMServiceClient(
             task_name="fast_model",
             request_type="heuristic_memory_impression",
+        )
+        self._query_distill_client = LLMServiceClient(
+            task_name="fast_model",
+            request_type="heuristic_memory_query_distill",
         )
 
     async def build_injection_message(
@@ -122,21 +131,25 @@ class HeuristicMemoryInjector:
         )
         try:
             if session.is_group_session:
-                result = await memory_service.retrieve_recent_chat_context(
-                    messages=[
-                        message.processed_plain_text for message in recent_messages if message.processed_plain_text
-                    ],
-                    chat_id=session.session_id,
-                    group_id=str(session.group_id),
-                    limit=min(20, config.heuristic_memory_recall_limit * 4),
-                    window_size=window_size,
-                    cross_chat=config.heuristic_memory_cross_chat_enabled,
-                )
-                if result.retrieval_status == "unavailable" and result.success:
-                    return ""
-                if not result.success:
-                    raise RuntimeError(result.error or result.retrieval_status)
-                hits = await self._filter_related_hits(result.hits, context, config.heuristic_memory_recall_limit)
+                distilled_query = await self._build_group_recall_query(context)
+                if distilled_query:
+                    hits = await self._search_related_memory(distilled_query, context)
+                else:
+                    result = await memory_service.retrieve_recent_chat_context(
+                        messages=[
+                            message.processed_plain_text for message in recent_messages if message.processed_plain_text
+                        ],
+                        chat_id=session.session_id,
+                        group_id=str(session.group_id),
+                        limit=min(20, config.heuristic_memory_recall_limit * 4),
+                        window_size=window_size,
+                        cross_chat=config.heuristic_memory_cross_chat_enabled,
+                    )
+                    if result.retrieval_status == "unavailable" and result.success:
+                        return ""
+                    if not result.success:
+                        raise RuntimeError(result.error or result.retrieval_status)
+                    hits = await self._filter_related_hits(result.hits, context, config.heuristic_memory_recall_limit)
             else:
                 impression = await self._build_chat_impression(context)
                 if not impression:
@@ -186,6 +199,49 @@ class HeuristicMemoryInjector:
         if min_interval_seconds > 0 and now - state.last_recall_at < min_interval_seconds:
             return False
         return total_message_count - state.last_message_count >= min_new_messages
+
+    async def _build_group_recall_query(self, context: HeuristicMemoryContext) -> str:
+        """群聊召回查询蒸馏：轻模型把近窗原文概括为检索查询（对齐私聊印象模式）。
+
+        开关关闭、蒸馏失败或超时时返回空串，调用方回退既有原文检索路径（fail-open）。
+        """
+
+        config = global_config.a_memorix.integration
+        if not config.heuristic_memory_query_distill_enabled:
+            return ""
+
+        try:
+            prompt = load_prompt(
+                "heuristic_memory_query_distill",
+                chat_identity=self._format_chat_identity(context.session),
+                message_window=self._format_message_window(context.recent_messages),
+            )
+            result = await asyncio.wait_for(
+                self._query_distill_client.generate_response(prompt),
+                timeout=QUERY_DISTILL_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.info(
+                f"群聊召回查询蒸馏超时，已回退原文检索路径: "
+                f"session_id={context.session.session_id} timeout={QUERY_DISTILL_TIMEOUT_SECONDS}s"
+            )
+            return ""
+        except Exception as exc:
+            # 持续性异常（fast_model 池配错、prompt 模板缺失等）也打 info：
+            # fail-open 回退的同时必须可观测，否则配置错误会长期藏在 debug 里
+            logger.info(f"群聊召回查询蒸馏失败，已回退原文检索路径: {type(exc).__name__}: {exc}")
+            return ""
+
+        query = " ".join(str(result.response or "").split())
+        if not query:
+            return ""
+        if len(query) > QUERY_DISTILL_MAX_CHARS:
+            query = query[:QUERY_DISTILL_MAX_CHARS].rstrip()
+        logger.info(
+            f"群聊召回查询蒸馏成功: session_id={context.session.session_id} "
+            f"query_chars={len(query)} query={query[:100]}"
+        )
+        return query
 
     async def _build_chat_impression(self, context: HeuristicMemoryContext) -> str:
         prompt = load_prompt(

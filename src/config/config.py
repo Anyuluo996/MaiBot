@@ -76,8 +76,8 @@ BOT_CONFIG_PATH: Path = (CONFIG_DIR / "bot_config.toml").resolve().absolute()
 MODEL_CONFIG_PATH: Path = (CONFIG_DIR / "model_config.toml").resolve().absolute()
 LEGACY_ENV_PATH: Path = (PROJECT_ROOT / ".env").resolve().absolute()
 MMC_VERSION: str = read_project_version(PROJECT_ROOT)
-CONFIG_VERSION: str = "8.17.3"
-MODEL_CONFIG_VERSION: str = "1.17.30"
+CONFIG_VERSION: str = "8.17.4"
+MODEL_CONFIG_VERSION: str = "1.17.31"
 
 logger = get_logger("config")
 
