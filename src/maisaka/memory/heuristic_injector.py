@@ -26,7 +26,9 @@ _SOURCE_CHAT_SUMMARY_PREFIX = "chat_summary:"
 _SOURCE_PERSON_FACT_PREFIX = "person_fact:"
 # 群聊召回查询蒸馏的单次轻模型调用预算：蒸馏在 planner 请求构建关键路径上执行，
 # 必须显著小于 planner 钩子超时（6000ms）；超时即放弃蒸馏回退原文检索路径。
-QUERY_DISTILL_TIMEOUT_SECONDS = 1.2
+# 预算按 wo4 实测校准：网关 flash 模型均值 1.6-3.4s（sensenova-6.8-flash-lite 最快 1.6s），
+# 3s 约为最快池成员均值的 1.9 倍，最坏失败占钩子预算一半。
+QUERY_DISTILL_TIMEOUT_SECONDS = 3.0
 # 蒸馏查询长度上限：超长查询会稀释语义检索的方向性。
 QUERY_DISTILL_MAX_CHARS = 200
 
