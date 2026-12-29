@@ -11,7 +11,6 @@ import pytest
 from src.chat.message_receive.chat_manager import BotChatSession
 from src.chat.message_receive.message import SessionMessage
 from src.chat.replyer import reply_prompt
-from src.chat.replyer.maisaka_generator_base import BaseMaisakaReplyGenerator
 from src.common.data_models.mai_message_data_model import GroupInfo, MessageInfo, UserInfo
 from src.common.data_models.message_component_data_model import (
     AtComponent,
@@ -27,7 +26,7 @@ from src.maisaka.context.history import build_session_message_visible_text
 from src.maisaka.context.message_adapter import render_at_component_text
 from src.maisaka.context.messages import SessionBackedMessage
 from src.maisaka.reasoning_engine import MaisakaReasoningEngine
-from src.maisaka.scenes import prompting as scene_prompting
+from src.maisaka.scenes import base as scene_prompting
 from src.services import send_service
 
 BOT_ID = "10000"
@@ -66,6 +65,12 @@ def make_message(
     )
     message.raw_message = MessageSequence(list(components))
     return message
+
+
+def _test_normalize_content(text: str, limit: int) -> str:
+    """测试用正文截断：与生成器 _normalize_content 的裁剪语义保持一致的最小实现。"""
+
+    return (text or "").strip()[:limit]
 
 
 def history_message(
@@ -133,19 +138,17 @@ def test_planner_prefix_does_not_mark_user_named_like_bot() -> None:
 
 
 def test_reply_line_labels_bot_message_by_account() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message(BOT_ID, BOT_NAME), source_kind="plugin_send")
 
-    line = generator._render_reply_history_line(message, {})
+    line = reply_prompt.render_reply_history_line(message, {})
 
     assert line.endswith(f"{BOT_NAME}(你)说：吃了")
 
 
 def test_reply_line_keeps_user_named_like_bot_as_other() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u9", BOT_NAME))
 
-    line = generator._render_reply_history_line(message, {})
+    line = reply_prompt.render_reply_history_line(message, {})
 
     assert f"{BOT_NAME}(你)" not in line
     assert line.endswith(f"{BOT_NAME}（群友）说：吃了")
@@ -153,37 +156,33 @@ def test_reply_line_keeps_user_named_like_bot_as_other() -> None:
 
 @pytest.mark.parametrize("is_group, label", [(True, "（群友）"), (False, "（对方）")])
 def test_reply_line_bounds_name_ending_with_ni(is_group: bool, label: str) -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u2", "林夕你", is_group=is_group))
 
-    line = generator._render_reply_history_line(message, {})
+    line = reply_prompt.render_reply_history_line(message, {})
 
     assert line.endswith(f"林夕你{label}说：吃了")
 
 
 def test_reply_line_keeps_ordinary_name_unchanged() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u3", "祀意", cardname="肆月的谎言"))
 
-    line = generator._render_reply_history_line(message, {})
+    line = reply_prompt.render_reply_history_line(message, {})
 
     assert line.endswith("肆月的谎言说：吃了")
 
 
 def test_reply_reference_labels_bot_target_in_history_as_self() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     target = history_message(make_message(BOT_ID, BOT_NAME, message_id="q1"), source_kind="guided_reply")
     quoting = history_message(make_message("u1", "路人", message_id="m2", components=[
         ReplyComponent(target_message_id="q1"), TextComponent("呢"),
     ]))
 
-    line = generator._render_reply_history_line(quoting, {"q1": target})
+    line = reply_prompt.render_reply_history_line(quoting, {"q1": target})
 
     assert f"路人[回复了{BOT_NAME}(你)的消息: 吃了] 说：呢" in line
 
 
 def test_reply_reference_labels_bot_target_outside_history_as_self() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     quoting = history_message(make_message("u1", "路人", message_id="m2", components=[
         ReplyComponent(
             target_message_id="old", target_message_content="吃了",
@@ -192,51 +191,48 @@ def test_reply_reference_labels_bot_target_outside_history_as_self() -> None:
         TextComponent("呢"),
     ]))
 
-    line = generator._render_reply_history_line(quoting, {})
+    line = reply_prompt.render_reply_history_line(quoting, {})
 
     assert f"路人[回复了{BOT_NAME}(你)的消息: 吃了] 说：呢" in line
 
 
 def test_reply_reference_keeps_user_target_name() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     target = history_message(make_message("u3", "祀意", message_id="q2", components=[TextComponent("这图好玩吗")]))
     quoting = history_message(make_message("u4", "林夕你", message_id="m3", components=[
         ReplyComponent(target_message_id="q2"), TextComponent("自己探还不错"),
     ]))
 
-    line = generator._render_reply_history_line(quoting, {"q2": target})
+    line = reply_prompt.render_reply_history_line(quoting, {"q2": target})
 
     assert "林夕你（群友）[回复了祀意的消息: 这图好玩吗] 说：自己探还不错" in line
 
 
 def test_reply_target_block_treats_bot_message_as_self_followup() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
 
-    block = generator._build_reply_target_block(make_message(BOT_ID, BOT_NAME, message_id="q1"), [])
+    block = reply_prompt.build_reply_target_block(
+        make_message(BOT_ID, BOT_NAME, message_id="q1"), [], normalize_content=_test_normalize_content,
+    )
 
     assert block.startswith("你现在想补充说明你刚刚自己的发言内容：")
 
 
 def test_reply_target_block_bounds_name_ending_with_ni() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     target = make_message("u2", "林夕你", message_id="q1")
 
-    block = generator._build_reply_target_block(target, [])
+    block = reply_prompt.build_reply_target_block(target, [], normalize_content=_test_normalize_content)
 
     assert block.startswith("现在林夕你（群友）说的：吃了")
 
 
 def test_reply_line_neutralizes_nickname_embedding_self_marker() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u5", f"{BOT_NAME}(你)"))
 
-    line = generator._render_reply_history_line(message, {})
+    line = reply_prompt.render_reply_history_line(message, {})
 
     assert line.endswith(f"{BOT_NAME}（你）说：吃了")
 
 
 def test_reply_sender_name_skips_bot_message() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     history: List[SessionBackedMessage] = []
     for message_id, user_id, nickname, source_kind in (
         ("a", "u2", "林夕你", "user"),
@@ -246,7 +242,7 @@ def test_reply_sender_name_skips_bot_message() -> None:
         entry.visible_text = f"[{nickname}]吃了"
         history.append(entry)
 
-    assert generator._build_reply_sender_name(history, None) == "林夕你"
+    assert reply_prompt.build_reply_sender_name(history, None) == "林夕你"
 
 
 @pytest.mark.parametrize(
@@ -314,13 +310,12 @@ def test_at_targeting_bot_renders_self_label_instead_of_cardname() -> None:
 
 
 def test_reply_line_marks_at_targeting_bot_as_self() -> None:
-    generator = object.__new__(BaseMaisakaReplyGenerator)
     message = history_message(make_message("u1", "Ｃ.幻化為風", cardname="狒·帝", components=[
         AtComponent(BOT_ID, target_user_cardname="叠姐米孝子混血"),
         TextComponent(" 多来点蔚蓝档案的图"),
     ]))
 
-    line = generator._render_reply_history_line(message, {})
+    line = reply_prompt.render_reply_history_line(message, {})
 
     assert f"狒·帝说：@{BOT_NAME}(你) 多来点蔚蓝档案的图" in line
     assert "叠姐米孝子混血" not in line

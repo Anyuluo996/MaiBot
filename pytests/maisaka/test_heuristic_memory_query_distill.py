@@ -25,7 +25,12 @@ def _make_config(**overrides: Any) -> SimpleNamespace:
         heuristic_memory_recall_cache_ttl_seconds=0,
     )
     fields.update(overrides)
-    return SimpleNamespace(a_memorix=SimpleNamespace(integration=SimpleNamespace(**fields)))
+    return SimpleNamespace(
+        a_memorix=SimpleNamespace(
+            plugin=SimpleNamespace(enabled=True),
+            integration=SimpleNamespace(**fields),
+        )
+    )
 
 
 def _make_message(text: str, nickname: str = "alice") -> SimpleNamespace:
@@ -85,7 +90,7 @@ def _prepare(
 
     async def _search(query: str, **kwargs: Any) -> SimpleNamespace:
         calls["search_queries"].append(query)
-        return SimpleNamespace(success=True, filtered=False, hits=[])
+        return SimpleNamespace(success=True, retrieval_status="ok", filtered=False, hits=[])
 
     monkeypatch.setattr(
         injector_module,
@@ -252,7 +257,7 @@ async def test_private_path_unaffected_by_distill_switch(monkeypatch: pytest.Mon
 
     async def _search(query: str, **kwargs: Any) -> SimpleNamespace:
         calls["search_queries"].append(query)
-        return SimpleNamespace(success=True, filtered=False, hits=[])
+        return SimpleNamespace(success=True, retrieval_status="ok", filtered=False, hits=[])
 
     monkeypatch.setattr(
         injector_module,
