@@ -165,6 +165,8 @@ def _enrich_session_identity(data: Dict[str, Any]) -> Dict[str, Any]:
     data.setdefault("group_id", chat_stream.group_id)
     data.setdefault("user_id", chat_stream.user_id)
     data.setdefault("platform", chat_stream.platform)
+    data.setdefault("account_id", chat_stream.account_id)
+    data.setdefault("scope", chat_stream.scope)
     return data
 
 

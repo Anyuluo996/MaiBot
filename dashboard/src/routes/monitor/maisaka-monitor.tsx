@@ -219,7 +219,10 @@ function MessageAvatar({
   kind: 'ingested' | 'sent'
 }) {
   const isSent = kind === 'sent'
-  const avatarUrl = useResolvedAvatarUrl(data.platform, data.user_id, 'user')
+  const avatarUrl = useResolvedAvatarUrl(data.platform, data.user_id, 'user', undefined, {
+    accountId: data.account_id,
+    scope: data.scope,
+  })
 
   return (
     <ConversationAvatar

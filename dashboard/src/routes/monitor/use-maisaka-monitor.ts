@@ -46,6 +46,8 @@ export interface SessionInfo {
   groupId?: string | null
   userId?: string | null
   platform?: string
+  accountId?: string | null
+  scope?: string | null
   lastActivity: number
   eventCount: number
 }
@@ -137,6 +139,8 @@ interface SessionMetadataFields {
   group_id?: string | null
   user_id?: string | null
   platform?: string
+  account_id?: string | null
+  scope?: string | null
 }
 
 function resolveSessionDisplayName({
@@ -574,6 +578,8 @@ function updateSessionInfo(
   const groupId = typeof data.group_id === 'string' ? data.group_id : null
   const userId = typeof data.user_id === 'string' ? data.user_id : null
   const platform = typeof data.platform === 'string' ? data.platform : undefined
+  const accountId = typeof data.account_id === 'string' ? data.account_id : null
+  const scope = typeof data.scope === 'string' ? data.scope : null
   const sessionName = typeof data.session_name === 'string' ? data.session_name : undefined
 
   const focusSessionIds = Array.isArray(data.focus_session_ids)
@@ -597,6 +603,8 @@ function updateSessionInfo(
       groupId,
       userId,
       platform,
+      accountId,
+      scope,
       lastActivity: Math.max(existing?.lastActivity ?? 0, timestamp),
       eventCount: (existing?.eventCount ?? 0) + increment,
     }
@@ -615,6 +623,8 @@ function updateSessionInfo(
       groupId: groupId ?? existing.groupId,
       userId: userId ?? existing.userId,
       platform: platform ?? existing.platform,
+      accountId: accountId ?? existing.accountId,
+      scope: scope ?? existing.scope,
       lastActivity: Math.max(existing.lastActivity, timestamp),
       eventCount: existing.eventCount + increment,
     }

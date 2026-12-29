@@ -179,7 +179,9 @@ export function ResolvedChatTargetInfo({ chat }: { chat: ChatStream }) {
   const avatarUrl = useResolvedAvatarUrl(
     chat.platform,
     targetId,
-    chat.chat_type === 'group' ? 'group' : 'user'
+    chat.chat_type === 'group' ? 'group' : 'user',
+    undefined,
+    { accountId: chat.account_id, scope: chat.scope }
   )
   const fallbackText = (chat.display_name || targetId || chat.platform || '?').slice(0, 1)
 

@@ -444,11 +444,12 @@ class PlatformIOManager:
 
         self._receive_route_table.unbind(route_key, driver_id)
 
-    def resolve_drivers(self, route_key: RouteKey) -> List[PlatformIODriver]:
+    def resolve_drivers(self, route_key: RouteKey, *, log_ambiguity: bool = True) -> List[PlatformIODriver]:
         """解析某个路由键当前命中的全部发送驱动。
 
         Args:
             route_key: 要解析的路由键。
+            log_ambiguity: 多路由歧义时是否记录拒绝猜测告警；只读查询（如头像）可关闭。
 
         Returns:
             List[PlatformIODriver]: 当前命中的全部发送驱动。
@@ -487,10 +488,11 @@ class PlatformIOManager:
                         seen_driver_ids.add(driver.driver_id)
                 return drivers
             if len(distinct_scopes) > 1:
-                logger.warning(
-                    f"平台 {route_key.platform} 的账号 {route_key.account_id} 存在多个作用域发送路由，"
-                    f"缺少明确 scope 时拒绝猜测: scopes={sorted(str(item or '') for item in distinct_scopes)}"
-                )
+                if log_ambiguity:
+                    logger.warning(
+                        f"平台 {route_key.platform} 的账号 {route_key.account_id} 存在多个作用域发送路由，"
+                        f"缺少明确 scope 时拒绝猜测: scopes={sorted(str(item or '') for item in distinct_scopes)}"
+                    )
                 return []
 
         platform_bindings: List[RouteBinding] = []
@@ -505,10 +507,11 @@ class PlatformIOManager:
             ]
             distinct_routes = {binding.route_key for binding in platform_bindings}
             if len(distinct_routes) > 1:
-                logger.warning(
-                    f"平台 {route_key.platform} 存在多个账号或作用域发送路由，缺少 account_id 时拒绝猜测: "
-                    f"route={route_key}"
-                )
+                if log_ambiguity:
+                    logger.warning(
+                        f"平台 {route_key.platform} 存在多个账号或作用域发送路由，缺少 account_id 时拒绝猜测: "
+                        f"route={route_key}"
+                    )
                 return []
             # 主动出站消息缺少 account_id 时，若该平台（及可选 scope）仅存在唯一发送路由，优先于 legacy 使用。
             if len(distinct_routes) == 1:

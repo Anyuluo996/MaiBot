@@ -31,7 +31,8 @@ async def query_adapter_avatar(
     broker = get_platform_io_manager()
     route = RouteKey(platform=platform, account_id=account_id, scope=scope)
     # legacy/local 发送驱动没有插件 API，不能让它们遮蔽账号级头像提供方。
-    candidate_drivers = [driver for driver in broker.resolve_drivers(route) if driver.descriptor.plugin_id]
+    # 头像查询不是出站投递：多路由歧义在这里直接报错，不产生发送路由拒绝告警。
+    candidate_drivers = [driver for driver in broker.resolve_drivers(route, log_ambiguity=False) if driver.descriptor.plugin_id]
     if not candidate_drivers:
         # 无平台级发送绑定时，仍允许仅接收的适配器提供头像。
         candidate_drivers = [

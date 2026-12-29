@@ -199,3 +199,19 @@ async def test_two_public_avatar_providers_still_raise_ambiguity(provider):
         await avatar_provider.query_adapter_avatar("custom", "person", "user")
 
     assert str(exc_info.value) == "头像路由存在多个适配器，请指定 account_id 和 scope"
+
+
+@pytest.mark.asyncio
+async def test_avatar_query_without_account_does_not_log_send_route_ambiguity(provider, monkeypatch):
+    add_adapter(provider, "qq_main", "1")
+    add_adapter(provider, "qq_backup", "2")
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "src.platform_io.manager.logger.warning",
+        lambda text: warnings.append(str(text)),
+    )
+
+    with pytest.raises(ValueError, match="多个适配器"):
+        await avatar_provider.query_adapter_avatar("custom", "person", "user")
+
+    assert not any("拒绝猜测" in item for item in warnings)

@@ -118,7 +118,10 @@ const ObservedConversationItem = memo(
     const { t } = useTranslation()
     const targetId = session.isGroupChat ? session.groupId : session.userId
     const targetType = session.isGroupChat ? 'group' : 'user'
-    const avatarUrl = useResolvedAvatarUrl(session.platform, targetId ?? undefined, targetType)
+    const avatarUrl = useResolvedAvatarUrl(session.platform, targetId ?? undefined, targetType, undefined, {
+      accountId: session.accountId,
+      scope: session.scope,
+    })
     // 最新消息预览：优先正文，纯媒体消息退回媒体占位文案
     const messagePreview =
       latestMessage?.content || latestMessage?.mediaText || t('chat.sidebar.emptyPreview')

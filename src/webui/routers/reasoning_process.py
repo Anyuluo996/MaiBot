@@ -1098,7 +1098,12 @@ def _message_avatar_from_db_record(message: Messages) -> ReasoningPromptMessageA
         platform=platform,
         user_id=user_id,
         display_name=display_name,
-        avatar_url=build_webui_avatar_url(platform, user_id),
+        avatar_url=build_webui_avatar_url(
+            platform,
+            user_id,
+            account_id=message.account_id,
+            scope=message.scope,
+        ),
     )
 
 

@@ -55,7 +55,9 @@ function StackedAvatar({ session }: { session: SessionInfo }) {
   const avatarUrl = useResolvedAvatarUrl(
     session.platform,
     (session.isGroupChat ? session.groupId : session.userId) ?? undefined,
-    session.isGroupChat ? 'group' : 'user'
+    session.isGroupChat ? 'group' : 'user',
+    undefined,
+    { accountId: session.accountId, scope: session.scope }
   )
   return <ConversationAvatar src={avatarUrl} name={session.sessionName} />
 }
@@ -90,7 +92,9 @@ const ObservedRow = memo(function ObservedRow({
   const avatarUrl = useResolvedAvatarUrl(
     session.platform,
     targetId ?? undefined,
-    session.isGroupChat ? 'group' : 'user'
+    session.isGroupChat ? 'group' : 'user',
+    undefined,
+    { accountId: session.accountId, scope: session.scope }
   )
   return (
     <div title={collapsed ? session.sessionName : undefined}>

@@ -30,6 +30,8 @@ export function buildObservedSessions(
       groupId: chat.group_id,
       userId: chat.user_id,
       platform: chat.platform,
+      accountId: chat.account_id ?? live?.accountId,
+      scope: chat.scope ?? live?.scope,
       lastActivity: Math.max(chat.last_active_at ?? chat.created_at ?? 0, live?.lastActivity ?? 0),
       eventCount: live?.eventCount ?? 0,
     })

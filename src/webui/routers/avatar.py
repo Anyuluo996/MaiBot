@@ -31,15 +31,27 @@ WEBUI_USER_ID_PATTERN = re.compile(r"^webui_[A-Za-z0-9_-]+$")
 AvatarTargetType = Literal["user", "group"]
 
 
-def build_webui_avatar_url(platform: str, user_id: str) -> str | None:
+def build_webui_avatar_url(
+    platform: str,
+    user_id: str,
+    *,
+    account_id: str | None = None,
+    scope: str | None = None,
+) -> str | None:
     """构造 WebUI 内部头像 URL，不直接暴露外部头像源。"""
 
     normalized_platform = platform.strip().lower()
     normalized_user_id = user_id.strip()
     if not normalized_platform or not normalized_user_id:
         return None
+    route_query = ""
+    if account_id and account_id.strip():
+        route_query += f"&account_id={quote(account_id.strip(), safe='')}"
+    if scope and scope.strip():
+        route_query += f"&scope={quote(scope.strip(), safe='')}"
     return (
-        f"/api/webui/avatar?platform={quote(normalized_platform, safe='')}&user_id={quote(normalized_user_id, safe='')}"
+        f"/api/webui/avatar?platform={quote(normalized_platform, safe='')}"
+        f"&user_id={quote(normalized_user_id, safe='')}{route_query}"
     )
 
 

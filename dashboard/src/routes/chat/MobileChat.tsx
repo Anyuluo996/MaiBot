@@ -367,7 +367,9 @@ function ObservedAvatar({ session }: { session: SessionInfo }) {
   const avatarUrl = useResolvedAvatarUrl(
     session.platform,
     targetId ?? undefined,
-    session.isGroupChat ? 'group' : 'user'
+    session.isGroupChat ? 'group' : 'user',
+    undefined,
+    { accountId: session.accountId, scope: session.scope }
   )
   const Icon = session.isGroupChat ? UsersRound : UserRound
   return (
@@ -776,7 +778,9 @@ export function MobileChatRoomObservedAvatar({ session }: { session: SessionInfo
   const avatarUrl = useResolvedAvatarUrl(
     session.platform,
     targetId ?? undefined,
-    session.isGroupChat ? 'group' : 'user'
+    session.isGroupChat ? 'group' : 'user',
+    undefined,
+    { accountId: session.accountId, scope: session.scope }
   )
   const Icon = session.isGroupChat ? UsersRound : UserRound
   return (

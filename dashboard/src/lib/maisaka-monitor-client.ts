@@ -38,6 +38,8 @@ export interface SessionStartEvent extends BaseMonitorEvent {
   group_id?: string | null
   user_id?: string | null
   platform?: string
+  account_id?: string | null
+  scope?: string | null
   timestamp: number
 }
 
@@ -151,6 +153,8 @@ export interface MessageIngestedEvent extends BaseMonitorEvent {
   platform?: string
   user_id?: string
   group_id?: string
+  account_id?: string | null
+  scope?: string | null
   timestamp: number
 }
 
@@ -165,6 +169,8 @@ export interface MessageSentEvent extends BaseMonitorEvent {
   platform?: string
   user_id?: string
   group_id?: string
+  account_id?: string | null
+  scope?: string | null
   timestamp: number
 }
 
@@ -179,6 +185,8 @@ export interface MessageUpdatedEvent extends BaseMonitorEvent {
   platform?: string
   user_id?: string
   group_id?: string
+  account_id?: string | null
+  scope?: string | null
   timestamp: number
 }
 
